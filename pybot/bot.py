@@ -1,0 +1,792 @@
+"""에테르 연대기 — discord.py v2 봇 본체 (슬래시 명령어 & 컴포넌트 라우팅)."""
+
+from __future__ import annotations
+
+import os
+import time
+from typing import Any
+
+import discord
+from discord import app_commands
+
+from .combat import (
+    clear_active_combat,
+    create_party_room,
+    create_solo_combat,
+    cycle_combat_target,
+    delete_party_room,
+    fill_party_with_ai,
+    flee_session,
+    get_active_combat,
+    get_party_room,
+    get_session_by_id,
+    join_party_room,
+    leave_party_room,
+    resolve_combat_round,
+    start_dungeon_combat,
+    step_combat_turn,
+    submit_party_action,
+)
+from .formulas import compute_derived_stats, create_new_player
+from .game_data import (
+    ADVANCEMENT_LEVELS,
+    COLORS,
+    DAILY_COOLDOWN_MS,
+    DUNGEONS,
+    HIDDEN_CLASS,
+    MAX_CHARACTER_SLOTS,
+    MONSTERS,
+    START_STAT_POINTS,
+    STAT_META,
+    STAT_POINTS_PER_LEVEL,
+    STARTER_CLASS,
+    find_advancement_node,
+    get_class_meta,
+    get_consumable_by_id,
+    get_equipment_by_id,
+)
+from .storage import (
+    get_account,
+    get_all_players,
+    get_or_create_account,
+    get_player,
+    get_player_in_slot,
+    load_data,
+    set_player,
+    set_player_in_slot,
+    switch_active_slot,
+)
+from .ui import (
+    build_advancement_view,
+    build_classes_view,
+    build_combat_view,
+    build_dungeon_lobby_view,
+    build_dungeon_picker_view,
+    build_equip_view,
+    build_help_embed,
+    build_hunt_picker_view,
+    build_leaderboard_view,
+    build_party_action_picker_view,
+    build_result_view,
+    build_shop_view,
+    build_skills_view,
+    build_slot_view,
+    build_stats_view,
+    build_status_view,
+)
+
+
+def _send_kwargs(embed: discord.Embed, view: discord.ui.View | None) -> dict[str, Any]:
+    return {"embed": embed, "view": view} if view is not None else {"embed": embed}
+
+
+def _edit_kwargs(embed: discord.Embed, view: discord.ui.View | None) -> dict[str, Any]:
+    return {"embed": embed, "view": view}
+
+
+def allocate_stat(player: dict[str, Any], key: str, amount: int) -> str | None:
+    if key not in STAT_META:
+        return "올바른 스탯 항목이 아닙니다."
+    if player["classId"] == HIDDEN_CLASS["id"] and key in ("physAtk", "magAtk"):
+        return "[부동(不動)] 패시브로 인해 골렘은 물리/마법 공격 스탯을 올릴 수 없습니다."
+    if amount <= 0:
+        return "투자 수치는 1 이상이어야 합니다."
+    if player["statPoints"] < amount:
+        return f"잔여 스탯 포인트가 부족합니다. (현재 {player['statPoints']} pt)"
+    player["baseStats"][key] += amount
+    player["statPoints"] -= amount
+    d = compute_derived_stats(player)
+    if key == "vit":
+        gain = 21 if player["classId"] == HIDDEN_CLASS["id"] else 14
+        player["hp"] = min(d["maxHp"], player["hp"] + amount * gain)
+    if key == "stm":
+        player["stm"] = min(d["maxStm"], player["stm"] + amount * 6)
+    set_player(player)
+    return None
+
+
+class AetherRpgBot(discord.Client):
+    def __init__(self) -> None:
+        intents = discord.Intents.default()
+        super().__init__(intents=intents)
+        self.tree = app_commands.CommandTree(self)
+        self._register_commands()
+
+    async def setup_hook(self) -> None:
+        load_data()
+        guild_id = os.environ.get("DISCORD_GUILD_ID", "").strip()
+        if guild_id and guild_id.isdigit():
+            guild = discord.Object(id=int(guild_id))
+            self.tree.copy_global_to(guild=guild)
+            synced = await self.tree.sync(guild=guild)
+            print(f"[동기화] 테스트 서버({guild_id}) 슬래시 명령어 {len(synced)}개 등록 완료.")
+        else:
+            synced = await self.tree.sync()
+            print(f"[동기화] 글로벌 슬래시 명령어 {len(synced)}개 등록 완료.")
+
+    async def on_ready(self) -> None:
+        print(f"{self.user} 온라인 — 에테르 연대기 Python RPG 봇")
+
+    async def _require_player(self, interaction: discord.Interaction) -> dict[str, Any] | None:
+        p = get_player(interaction.user.id)
+        if not p:
+            await interaction.response.send_message(
+                "아직 생성된 캐릭터가 없습니다. `/시작` 명령어로 모험가를 생성하세요.",
+                ephemeral=True,
+            )
+            return None
+        return p
+
+    async def _update_shared_dungeon_msg(self, session: dict[str, Any], embed: discord.Embed, view: discord.ui.View | None) -> None:
+        ch_id = session.get("channelId")
+        msg_id = session.get("messageId")
+        if not ch_id or not msg_id:
+            return
+        try:
+            channel = self.get_channel(int(ch_id)) or await self.fetch_channel(int(ch_id))
+            msg = await channel.fetch_message(int(msg_id))
+            await msg.edit(embed=embed, view=view)
+        except Exception as err:
+            print(f"[party] 공유 던전 메시지 갱신 실패: {err}")
+
+    async def _handle_party_button(self, interaction: discord.Interaction, custom_id: str) -> None:
+        _, room_id, action = custom_id.split(":", 2)
+        room = get_party_room(room_id)
+        if not room:
+            await interaction.response.send_message("만료되었거나 해산된 파티방입니다.", ephemeral=True)
+            return
+        user = await self._require_player(interaction)
+        if not user:
+            return
+
+        if action == "join":
+            err = join_party_room(room, user)
+            if err:
+                await interaction.response.send_message(err, ephemeral=True)
+                return
+            embed, view = build_dungeon_lobby_view(room)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "leave":
+            if room["hostId"] == str(interaction.user.id):
+                delete_party_room(room["id"])
+                await interaction.response.edit_message(
+                    embed=discord.Embed(color=COLORS["neutral"], title="파티 해산", description="파티장이 방을 나가 파티가 해산되었습니다."),
+                    view=None,
+                )
+                return
+            leave_party_room(room, interaction.user.id)
+            embed, view = build_dungeon_lobby_view(room)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if str(interaction.user.id) != room["hostId"]:
+            await interaction.response.send_message("파티장만 실행할 수 있습니다.", ephemeral=True)
+            return
+
+        if action == "fill_ai":
+            fill_party_with_ai(room)
+            embed, view = build_dungeon_lobby_view(room)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "disband":
+            delete_party_room(room["id"])
+            await interaction.response.edit_message(
+                embed=discord.Embed(color=COLORS["neutral"], title="파티 해산", description="파티 모집이 취소되었습니다."),
+                view=None,
+            )
+            return
+
+        if action == "start":
+            if get_active_combat(room["hostId"]):
+                await interaction.response.send_message("진행 중인 전투를 먼저 마쳐주세요.", ephemeral=True)
+                return
+            session = start_dungeon_combat(room)
+            if not session:
+                await interaction.response.send_message("참여자 중 이미 전투 중인 유저가 있어 던전을 시작할 수 없습니다.", ephemeral=True)
+                return
+            session["channelId"] = interaction.channel_id
+            session["messageId"] = interaction.message.id if interaction.message else None
+            embed, view = build_combat_view(session, user)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+
+    async def _handle_party_combat_button(self, interaction: discord.Interaction, custom_id: str) -> None:
+        parts = custom_id.split(":")
+        session_id = parts[1]
+        action = parts[2]
+        param = ":".join(parts[3:])
+
+        session = get_session_by_id(session_id)
+        if not session:
+            await interaction.response.send_message("종료되었거나 만료된 파티 전투입니다.", ephemeral=True)
+            return
+        user = get_player(interaction.user.id)
+        ally = next((a for a in session["allies"] if a.get("userId") == str(interaction.user.id)), None)
+        if not user or not ally:
+            await interaction.response.send_message("이 파티 던전의 참여자만 조작할 수 있습니다.", ephemeral=True)
+            return
+
+        if action == "open":
+            if ally["hp"] <= 0:
+                await interaction.response.send_message("전투불능 상태라 행동할 수 없습니다.", ephemeral=True)
+                return
+            view = build_party_action_picker_view(session, ally, user)
+            await interaction.response.send_message(
+                f"**{ally['name']}** — 이번 턴 행동을 선택하세요. (HP {ally['hp']}/{ally['maxHp']} · 기력 {ally['stm']}/{ally['maxStm']})",
+                view=view,
+                ephemeral=True,
+            )
+            return
+
+        if action == "target":
+            nxt = cycle_combat_target(session, interaction.user.id)
+            view = build_party_action_picker_view(session, ally, user)
+            t_label = f"현재 대상: **{nxt['name']}** (HP {nxt['hp']}/{nxt['maxHp']})" if nxt else "대상 없음"
+            await interaction.response.edit_message(content=f"**{ally['name']}** — {t_label}", view=view)
+            return
+
+        if action == "act":
+            res = submit_party_action(session, interaction.user.id, param)
+            if res["error"]:
+                await interaction.response.send_message(res["error"], ephemeral=True)
+                return
+            owner_player = get_player(session["ownerId"]) or user
+            if res["allReady"]:
+                outcome = resolve_combat_round(session, dict(session["pendingActions"]))
+                embed, view = (
+                    build_combat_view(session, owner_player)
+                    if outcome["status"] == "continue"
+                    else build_result_view(outcome, owner_player)
+                )
+                await interaction.response.edit_message(content="전원 선택 완료! 이번 턴이 진행되었습니다.", view=None)
+                await self._update_shared_dungeon_msg(session, embed, view)
+                return
+
+            await interaction.response.edit_message(
+                content=f"행동 선택 완료 ({res['readyCount']}/{res['totalLiving']}명 준비됨). 나머지 파티원을 기다리는 중입니다.",
+                view=None,
+            )
+            embed, view = build_combat_view(session, owner_player)
+            await self._update_shared_dungeon_msg(session, embed, view)
+            return
+
+        if str(interaction.user.id) != session["ownerId"]:
+            await interaction.response.send_message("파티장만 실행할 수 있습니다.", ephemeral=True)
+            return
+
+        if action == "force":
+            outcome = resolve_combat_round(session, dict(session["pendingActions"]))
+            embed, view = build_combat_view(session, user) if outcome["status"] == "continue" else build_result_view(outcome, user)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "flee":
+            outcome = flee_session(session)
+            embed, view = build_result_view(outcome, user)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+
+    async def _handle_rpg_component(self, interaction: discord.Interaction, custom_id: str) -> None:
+        parts = custom_id.split(":")
+        owner_id = parts[1]
+        action = parts[2]
+        param = ":".join(parts[3:])
+        values = interaction.data.get("values") or [] if interaction.data else []
+
+        if str(interaction.user.id) != owner_id:
+            await interaction.response.send_message("본인의 메뉴만 조작할 수 있습니다.", ephemeral=True)
+            return
+
+        # 슬롯 생성/전환
+        if action == "slot_create":
+            idx = int(param)
+            if idx not in (0, 1):
+                return
+            if get_player_in_slot(owner_id, idx):
+                await interaction.response.send_message(f"슬롯 {idx + 1}에는 이미 캐릭터가 있습니다.", ephemeral=True)
+                return
+            p = create_new_player(owner_id, interaction.user.display_name, idx)
+            set_player_in_slot(owner_id, idx, p)
+            embed, view = build_status_view(p)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "slot_switch":
+            active = get_active_combat(owner_id)
+            if active and active["mode"] == "dungeon" and len(active.get("participantIds") or []) > 1:
+                await interaction.response.send_message("파티 던전 진행 중에는 캐릭터 슬롯을 전환할 수 없습니다.", ephemeral=True)
+                return
+            clear_active_combat(owner_id)
+            switched = switch_active_slot(owner_id, int(param))
+            if not switched:
+                await interaction.response.send_message("비어 있는 슬롯입니다.", ephemeral=True)
+                return
+            embed, view = build_slot_view(owner_id, get_account(owner_id))
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        player = await self._require_player(interaction)
+        if not player:
+            return
+
+        if action == "stat_pick" and values:
+            err = allocate_stat(player, values[0], int(param) if param.isdigit() else 1)
+            if err:
+                await interaction.response.send_message(err, ephemeral=True)
+                return
+            embed, view = build_stats_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "stat_btn":
+            key, amt_str = param.split("_", 1)
+            err = allocate_stat(player, key, int(amt_str))
+            if err:
+                await interaction.response.send_message(err, ephemeral=True)
+                return
+            embed, view = build_stats_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "equip_item" and values:
+            iid = values[0]
+            item = get_equipment_by_id(iid)
+            if not item or iid not in player["inventory"]:
+                await interaction.response.send_message("해당 장비를 찾을 수 없습니다.", ephemeral=True)
+                return
+            if player["level"] < item["levelReq"]:
+                await interaction.response.send_message(f"요구 레벨(Lv.{item['levelReq']})이 부족합니다.", ephemeral=True)
+                return
+            if item.get("allowedClasses") and player["classId"] not in item["allowedClasses"]:
+                await interaction.response.send_message("현재 직업은 착용할 수 없는 장비입니다.", ephemeral=True)
+                return
+            player["inventory"].remove(iid)
+            prev = player["equipped"].get(item["slot"])
+            if prev:
+                player["inventory"].append(prev)
+            player["equipped"][item["slot"]] = iid
+            set_player(player)
+            embed, view = build_equip_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "sell_item" and values:
+            iid = values[0]
+            item = get_equipment_by_id(iid)
+            if not item or iid not in player["inventory"]:
+                await interaction.response.send_message("판매할 장비를 찾을 수 없습니다.", ephemeral=True)
+                return
+            player["inventory"].remove(iid)
+            player["gold"] += round(item["price"] * 0.5)
+            set_player(player)
+            embed, view = build_equip_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "unequip_all":
+            for s in ("weapon", "armor", "offhand", "accessory"):
+                if player["equipped"].get(s):
+                    player["inventory"].append(player["equipped"][s])
+                    player["equipped"][s] = None
+            set_player(player)
+            embed, view = build_equip_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "use_pot":
+            pot = get_consumable_by_id(param)
+            if not pot or player["consumables"].get(param, 0) <= 0:
+                await interaction.response.send_message("보유한 물약이 없습니다.", ephemeral=True)
+                return
+            d = compute_derived_stats(player)
+            player["consumables"][param] -= 1
+            if pot.get("restoreHp"):
+                player["hp"] = min(d["maxHp"], player["hp"] + pot["restoreHp"])
+            if pot.get("restoreStm"):
+                player["stm"] = min(d["maxStm"], player["stm"] + pot["restoreStm"])
+            set_player(player)
+            embed, view = build_equip_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "shop_tab":
+            embed, view = build_shop_view(player, param)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "buy_equip" and values:
+            item = get_equipment_by_id(values[0])
+            if not item:
+                await interaction.response.send_message("없는 상품입니다.", ephemeral=True)
+                return
+            if player["gold"] < item["price"]:
+                await interaction.response.send_message(f"골드가 부족합니다. ({player['gold']}/{item['price']} G)", ephemeral=True)
+                return
+            player["gold"] -= item["price"]
+            player["inventory"].append(item["id"])
+            set_player(player)
+            tab = "sub" if item["slot"] in ("offhand", "accessory") else item["slot"]
+            embed, view = build_shop_view(player, tab)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "buy_cons" and values:
+            item = get_consumable_by_id(values[0])
+            if not item:
+                await interaction.response.send_message("없는 상품입니다.", ephemeral=True)
+                return
+            if player["gold"] < item["price"]:
+                await interaction.response.send_message(f"골드가 부족합니다. ({player['gold']}/{item['price']} G)", ephemeral=True)
+                return
+            player["gold"] -= item["price"]
+            player["consumables"][item["id"]] = player["consumables"].get(item["id"], 0) + 1
+            set_player(player)
+            embed, view = build_shop_view(player, "consumable")
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "preview_class" and values:
+            embed, view = build_classes_view(player, values[0])
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "switch_class":
+            await interaction.response.send_message(
+                f"0차 모험가에서 Lv.{ADVANCEMENT_LEVELS['tier1']} 달성 후 `/전직` 명령어로 1차 직업(전사/궁수/마법사/사제)을 선택하세요.",
+                ephemeral=True,
+            )
+            return
+
+        if action == "advance_t1":
+            if player["classId"] != STARTER_CLASS["id"]:
+                await interaction.response.send_message("이미 1차 전직을 마쳤거나 히든 직업 상태입니다.", ephemeral=True)
+                return
+            req_lv = ADVANCEMENT_LEVELS["tier1"]
+            if player["level"] < req_lv:
+                await interaction.response.send_message(f"아직 1차 전직 레벨(Lv.{req_lv})이 되지 않았습니다.", ephemeral=True)
+                return
+            if param not in ("warrior", "archer", "mage", "priest"):
+                await interaction.response.send_message("올바르지 않은 1차 직업 선택입니다.", ephemeral=True)
+                return
+            meta = get_class_meta(param)
+            player["classId"] = param
+            player["baseStats"] = dict(meta["baseStats"])
+            # 1차 전직 시 시작 3스탯 + 레벨업 스탯 포인트를 전부 초기화해 자유 재분배 가능
+            player["statPoints"] = (player["level"] - 1) * STAT_POINTS_PER_LEVEL + START_STAT_POINTS
+            player["advancementTier1"] = None
+            player["advancementTier2"] = None
+            player["advancementTier3"] = None
+            eq = meta.get("starterEquipmentIds") or {}
+            default_gear = {"w_wooden_club", "a_linen_tunic"}
+            for slot in ("weapon", "armor", "offhand"):
+                starter_id = eq.get(slot)
+                if not starter_id:
+                    continue
+                cur_id = player["equipped"].get(slot)
+                if not cur_id or cur_id in default_gear:
+                    player["equipped"][slot] = starter_id
+                elif cur_id != starter_id and starter_id not in player["inventory"]:
+                    player["inventory"].append(starter_id)
+            d = compute_derived_stats(player)
+            player["hp"] = d["maxHp"]
+            player["stm"] = d["maxStm"]
+            set_player(player)
+            embed, view = build_advancement_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "advance":
+            tier_str, node_id = param.split("_", 1)
+            tier_num = int(tier_str)
+            if player["classId"] in (STARTER_CLASS["id"], HIDDEN_CLASS["id"]):
+                await interaction.response.send_message("먼저 Lv.5에 1차 전직을 완료해야 합니다.", ephemeral=True)
+                return
+            if tier_num < 2:
+                await interaction.response.send_message("1차 전직은 전용 버튼을 사용해 주세요.", ephemeral=True)
+                return
+            req_lv = ADVANCEMENT_LEVELS.get(f"tier{tier_num}", 999)
+            if player["level"] < req_lv:
+                await interaction.response.send_message(f"아직 {tier_num}차 전직 레벨(Lv.{req_lv})이 되지 않았습니다.", ephemeral=True)
+                return
+            if player.get(f"advancementTier{tier_num}"):
+                await interaction.response.send_message(f"이미 {tier_num}차 전직을 완료했습니다.", ephemeral=True)
+                return
+            node = find_advancement_node(player["classId"], f"tier{tier_num}", node_id)
+            if not node:
+                await interaction.response.send_message("올바르지 않은 전직 선택입니다.", ephemeral=True)
+                return
+            player[f"advancementTier{tier_num}"] = node_id
+            d = compute_derived_stats(player)
+            player["hp"] = d["maxHp"]
+            player["stm"] = d["maxStm"]
+            set_player(player)
+            embed, view = build_advancement_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "start_hunt" and values:
+            session = create_solo_combat(player, values[0])
+            if not session:
+                await interaction.response.send_message("몬스터를 찾을 수 없습니다.", ephemeral=True)
+                return
+            embed, view = build_combat_view(session, player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "rehunt":
+            session = create_solo_combat(player, param)
+            if not session:
+                await interaction.response.send_message("몬스터를 찾을 수 없습니다.", ephemeral=True)
+                return
+            embed, view = build_combat_view(session, player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "dungeon_open" and values:
+            room = create_party_room(player, values[0])
+            if not room:
+                await interaction.response.send_message("던전을 찾을 수 없습니다.", ephemeral=True)
+                return
+            embed, view = build_dungeon_lobby_view(room)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "cbt":
+            session = get_active_combat(owner_id)
+            if not session:
+                await interaction.response.send_message("진행 중인 전투가 만료되었거나 종료되었습니다.", ephemeral=True)
+                return
+            if param == "target":
+                cycle_combat_target(session, owner_id)
+                embed, view = build_combat_view(session, player)
+                await interaction.response.edit_message(**_edit_kwargs(embed, view))
+                return
+            outcome = step_combat_turn(player, session, param)
+            embed, view = build_combat_view(session, player) if outcome["status"] == "continue" else build_result_view(outcome, player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+
+    async def on_interaction(self, interaction: discord.Interaction) -> None:
+        if interaction.type != discord.InteractionType.component:
+            return
+        custom_id = (interaction.data or {}).get("custom_id", "")
+        if not custom_id:
+            return
+        try:
+            if custom_id.startswith("ptc:"):
+                await self._handle_party_combat_button(interaction, custom_id)
+            elif custom_id.startswith("pt:"):
+                await self._handle_party_button(interaction, custom_id)
+            elif custom_id.startswith("rpg:"):
+                await self._handle_rpg_component(interaction, custom_id)
+        except Exception as err:
+            print(f"[on_interaction] 오류: {err}")
+            msg = "요청 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+            try:
+                if interaction.response.is_done():
+                    await interaction.followup.send(msg, ephemeral=True)
+                else:
+                    await interaction.response.send_message(msg, ephemeral=True)
+            except Exception:
+                pass
+
+    def _register_commands(self) -> None:
+        @self.tree.command(name="도움말", description="에테르 연대기 RPG 명령어 안내")
+        async def cmd_help(interaction: discord.Interaction) -> None:
+            await interaction.response.send_message(embed=build_help_embed())
+
+        @self.tree.command(name="시작", description="새 모험가 캐릭터 생성 (계정당 최대 2슬롯 · Lv.1 · 3스탯)")
+        @app_commands.describe(슬롯="생성할 슬롯 번호 (1 또는 2)")
+        @app_commands.choices(슬롯=[app_commands.Choice(name="슬롯 1", value=1), app_commands.Choice(name="슬롯 2", value=2)])
+        async def cmd_start(interaction: discord.Interaction, 슬롯: int | None = None) -> None:
+            acc = get_or_create_account(interaction.user.id)
+            if 슬롯 is not None:
+                idx = 슬롯 - 1
+                if acc["slots"][idx]:
+                    await interaction.response.send_message(
+                        f"슬롯 {슬롯}에는 이미 캐릭터가 있습니다. `/슬롯`으로 전환하거나 빈 슬롯을 선택하세요.",
+                        ephemeral=True,
+                    )
+                    return
+                p = create_new_player(interaction.user.id, interaction.user.display_name, idx)
+                set_player_in_slot(interaction.user.id, idx, p)
+                embed, view = build_status_view(p)
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+                return
+
+            empty_idx = next((i for i, s in enumerate(acc["slots"]) if s is None), None)
+            if empty_idx is None:
+                await interaction.response.send_message(
+                    f"계정당 최대 {MAX_CHARACTER_SLOTS}개 슬롯을 모두 사용 중입니다. `/슬롯`에서 전환하세요.",
+                    ephemeral=True,
+                )
+                return
+            p = create_new_player(interaction.user.id, interaction.user.display_name, empty_idx)
+            set_player_in_slot(interaction.user.id, empty_idx, p)
+            embed, view = build_status_view(p)
+            await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="슬롯", description="캐릭터 슬롯 목록 확인 및 전환")
+        @app_commands.describe(번호="전환할 슬롯 번호 (1 또는 2)")
+        @app_commands.choices(번호=[app_commands.Choice(name="슬롯 1", value=1), app_commands.Choice(name="슬롯 2", value=2)])
+        async def cmd_slot(interaction: discord.Interaction, 번호: int | None = None) -> None:
+            acc = get_or_create_account(interaction.user.id)
+            if 번호 is not None:
+                active = get_active_combat(interaction.user.id)
+                if active and active["mode"] == "dungeon" and len(active.get("participantIds") or []) > 1:
+                    await interaction.response.send_message("파티 던전 진행 중에는 캐릭터 슬롯을 전환할 수 없습니다.", ephemeral=True)
+                    return
+                switched = switch_active_slot(interaction.user.id, 번호 - 1)
+                if not switched:
+                    await interaction.response.send_message(f"슬롯 {번호}이(가) 비어 있습니다.", ephemeral=True)
+                    return
+                clear_active_combat(interaction.user.id)
+            embed, view = build_slot_view(interaction.user.id, acc)
+            await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="상태", description="내 캐릭터 상태 확인")
+        async def cmd_status(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if p:
+                embed, view = build_status_view(p)
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="스탯", description="6종 스탯 확인 및 분배")
+        @app_commands.describe(항목="투자할 스탯", 수치="투자할 포인트")
+        @app_commands.choices(
+            항목=[
+                app_commands.Choice(name="물리 공격", value="physAtk"),
+                app_commands.Choice(name="마법 공격", value="magAtk"),
+                app_commands.Choice(name="체력", value="vit"),
+                app_commands.Choice(name="방어력", value="def"),
+                app_commands.Choice(name="민첩", value="agi"),
+                app_commands.Choice(name="기력", value="stm"),
+            ]
+        )
+        async def cmd_stats(interaction: discord.Interaction, 항목: str | None = None, 수치: int | None = None) -> None:
+            p = await self._require_player(interaction)
+            if not p:
+                return
+            if 항목 and 수치:
+                err = allocate_stat(p, 항목, 수치)
+                if err:
+                    await interaction.response.send_message(err, ephemeral=True)
+                    return
+            embed, view = build_stats_view(p)
+            await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="장비", description="착용 장비, 인벤토리, 물약 관리")
+        async def cmd_equip(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if p:
+                embed, view = build_equip_view(p)
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="상점", description="장비와 물약 구매")
+        async def cmd_shop(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if p:
+                embed, view = build_shop_view(p, "weapon")
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="직업", description="직업 및 진화 트리 둘러보기 / 선택")
+        async def cmd_classes(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if p:
+                embed, view = build_classes_view(p)
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="스킬", description="현재 직업 및 전직 스킬 확인")
+        async def cmd_skills(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if p:
+                embed, view = build_skills_view(p)
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="전직", description="1차(Lv.5)·2차(Lv.20)·3차(Lv.40) 전직 및 히든 현황 (현재 상한 Lv.25 / 최대 Lv.65)")
+        async def cmd_advance(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if p:
+                embed, view = build_advancement_view(p)
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="히든", description="전 서버 유일 히든 직업 [골렘] 현황")
+        async def cmd_hidden(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if p:
+                embed, view = build_advancement_view(p)
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="사냥", description="Lv.1~20 몬스터 사냥 (히든 보스 잊혀진 골렘 포함)")
+        @app_commands.choices(
+            몬스터=[app_commands.Choice(name=f"{m['name']} ({m['levelRange']})", value=m["id"]) for m in MONSTERS]
+        )
+        async def cmd_hunt(interaction: discord.Interaction, 몬스터: str | None = None) -> None:
+            p = await self._require_player(interaction)
+            if not p:
+                return
+            if not 몬스터:
+                embed, view = build_hunt_picker_view(p)
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+                return
+            session = create_solo_combat(p, 몬스터)
+            if not session:
+                await interaction.response.send_message("몬스터를 찾을 수 없습니다.", ephemeral=True)
+                return
+            embed, view = build_combat_view(session, p)
+            await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="던전", description="최대 4인 파티 던전 모집/입장")
+        @app_commands.choices(
+            이름=[app_commands.Choice(name=f"{d['name']} ({d['levelRange']})", value=d["id"]) for d in DUNGEONS]
+        )
+        async def cmd_dungeon(interaction: discord.Interaction, 이름: str | None = None) -> None:
+            p = await self._require_player(interaction)
+            if not p:
+                return
+            if not 이름:
+                embed, view = build_dungeon_picker_view(p)
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+                return
+            room = create_party_room(p, 이름)
+            if not room:
+                await interaction.response.send_message("던전을 찾을 수 없습니다.", ephemeral=True)
+                return
+            embed, view = build_dungeon_lobby_view(room)
+            await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="휴식", description="체력과 기력을 모두 회복")
+        async def cmd_rest(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if not p:
+                return
+            d = compute_derived_stats(p)
+            p["hp"] = d["maxHp"]
+            p["stm"] = d["maxStm"]
+            set_player(p)
+            embed, view = build_status_view(p)
+            await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="출석", description="일일 출석 보상 수령 (골드 100 · 물약 2)")
+        async def cmd_daily(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if not p:
+                return
+            now_ms = int(time.time() * 1000)
+            remain = DAILY_COOLDOWN_MS - (now_ms - int(p.get("dailyClaimedAt", 0)))
+            if remain > 0:
+                hours = (remain + 3_599_999) // 3_600_000
+                await interaction.response.send_message(f"다음 출석 보상까지 약 {hours}시간 남았습니다.", ephemeral=True)
+                return
+            p["dailyClaimedAt"] = now_ms
+            p["gold"] += 100
+            p["consumables"]["pot_hp_small"] = p["consumables"].get("pot_hp_small", 0) + 2
+            set_player(p)
+            await interaction.response.send_message(
+                embed=discord.Embed(color=COLORS["success"], title="출석 보상 지급", description="**+100 G · 하급 체력 물약 2개**가 지급되었습니다.")
+            )
+
+        @self.tree.command(name="랭킹", description="서버 모험가 랭킹 상위 10명")
+        async def cmd_rank(interaction: discord.Interaction) -> None:
+            embed, view = build_leaderboard_view(get_all_players())
+            await interaction.response.send_message(**_send_kwargs(embed, view))

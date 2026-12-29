@@ -1,0 +1,487 @@
+"""에테르 연대기 — 스탯, 전투력, 데미지, 경험치 공식."""
+
+from __future__ import annotations
+
+import math
+import random
+from typing import Any
+
+from .game_data import (
+    CURRENT_LEVEL_CAP,
+    DEFENSE_CURVE_CONSTANT,
+    HIDDEN_CLASS,
+    PARTY_BOT_NAMES,
+    START_STAT_POINTS,
+    STAT_POINTS_PER_LEVEL,
+    STARTER_CLASS,
+    find_advancement_node,
+    get_class_meta,
+    get_equipment_by_id,
+    get_monster_by_id,
+)
+
+
+def get_exp_to_next(level: int) -> int:
+    return round(50 + math.pow(level, 1.55) * 32)
+
+
+def calc_damage_reduction(defense: float) -> float:
+    """점진적으로 상승폭이 적어지는 방어력 피해 감소 공식: DEF / (DEF + 100)."""
+    safe_def = max(0.0, defense)
+    return min(0.95, safe_def / (safe_def + DEFENSE_CURVE_CONSTANT))
+
+
+def calc_crit_chance(agi: float) -> float:
+    return min(75.0, round(5.0 + max(0.0, agi) * 0.65, 1))
+
+
+def calc_crit_damage(agi: float) -> float:
+    return round(150.0 + max(0.0, agi) * 1.1, 1)
+
+
+def get_active_advancement_nodes(player: dict[str, Any]) -> list[dict[str, Any]]:
+    cid = player["classId"]
+    if cid in (HIDDEN_CLASS["id"], STARTER_CLASS["id"]):
+        return []
+    nodes: list[dict[str, Any]] = []
+    for tier_key, field in (
+        ("tier1", "advancementTier1"),
+        ("tier2", "advancementTier2"),
+        ("tier3", "advancementTier3"),
+    ):
+        node = find_advancement_node(cid, tier_key, player.get(field))
+        if node:
+            nodes.append(node)
+    return nodes
+
+
+def get_active_advancement_names(player: dict[str, Any]) -> list[str]:
+    cls = get_class_meta(player["classId"])
+    nodes = get_active_advancement_nodes(player)
+    if not nodes:
+        return [cls["name"]]
+    return [n["name"] for n in nodes]
+
+
+def get_display_class_name(player: dict[str, Any]) -> str:
+    return get_active_advancement_names(player)[-1]
+
+
+def get_advancement_stat_bonus(player: dict[str, Any]) -> dict[str, int]:
+    bonus = {"physAtk": 0, "magAtk": 0, "vit": 0, "def": 0, "agi": 0, "stm": 0}
+    for node in get_active_advancement_nodes(player):
+        for k, v in (node.get("statBonus") or {}).items():
+            bonus[k] = bonus.get(k, 0) + v
+    return bonus
+
+
+def get_unlocked_skills(player_or_class_id: dict[str, Any] | str, level: int = 1) -> list[dict[str, Any]]:
+    """현재 단계 직업(0차/1차/2차/히든)의 고유 스킬 3개를 반환."""
+    if isinstance(player_or_class_id, dict):
+        player = player_or_class_id
+        cid = player["classId"]
+        nodes = get_active_advancement_nodes(player)
+        # 가장 높은 전직 노드(예: 2차)에 전용 3스킬이 있으면 해당 3스킬로 교체
+        for node in reversed(nodes):
+            if node.get("skills"):
+                return list(node["skills"])[:3]
+    else:
+        cid = player_or_class_id
+
+    cls = get_class_meta(cid)
+    return list(cls["skills"])[:3]
+
+
+def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
+    is_golem = player["classId"] == HIDDEN_CLASS["id"]
+    adv_bonus = get_advancement_stat_bonus(player)
+    base = player["baseStats"]
+
+    total: dict[str, int] = {
+        "physAtk": 0 if is_golem else max(1, base["physAtk"] + adv_bonus["physAtk"]),
+        "magAtk": 0 if is_golem else max(1, base["magAtk"] + adv_bonus["magAtk"]),
+        "vit": max(1, base["vit"] + adv_bonus["vit"]),
+        "def": max(1, base["def"] + adv_bonus["def"]),
+        "agi": max(1, base["agi"] + adv_bonus["agi"]),
+        "stm": max(1, base["stm"] + adv_bonus["stm"]),
+    }
+
+    flat_hp = 0
+    flat_stm = 0
+    flat_phys = 0
+    flat_mag = 0
+
+    for item_id in (player.get("equipped") or {}).values():
+        item = get_equipment_by_id(item_id)
+        if not item:
+            continue
+        b = item.get("bonuses") or {}
+        if not is_golem:
+            total["physAtk"] += b.get("physAtk", 0)
+            total["magAtk"] += b.get("magAtk", 0)
+            flat_phys += b.get("flatPhysPower", 0)
+            flat_mag += b.get("flatMagPower", 0)
+        total["vit"] += b.get("vit", 0)
+        total["def"] += b.get("def", 0)
+        total["agi"] += b.get("agi", 0)
+        total["stm"] += b.get("stm", 0)
+        flat_hp += b.get("flatHp", 0)
+        flat_stm += b.get("flatStm", 0)
+
+    # 골렘 패시브 [부동(不動)]: 체력/방어력 스탯 효율 +50%, 물/마공 0 고정
+    vit_mult = 1.5 if is_golem else 1.0
+    def_mult = 1.5 if is_golem else 1.0
+
+    # 대마도사 / 고행자 등 유리몸·약체 전직 페널티 안전 하한선
+    eff_def = max(0, round(total["def"] * def_mult))
+    max_hp = max(35, round(80 + total["vit"] * 14 * vit_mult + player["level"] * 10 + flat_hp))
+    max_stm = max(25, round(40 + total["stm"] * 6 + player["level"] * 3 + flat_stm))
+    phys_power = 0 if is_golem else max(1, round(total["physAtk"] * 2 + player["level"] * 2 + flat_phys))
+    mag_power = 0 if is_golem else max(1, round(total["magAtk"] * 2 + player["level"] * 2 + flat_mag))
+    dr = calc_damage_reduction(eff_def)
+
+    combat_power = (
+        round(max_hp * 0.35 + eff_def * 3.8 + max_stm * 1.1)
+        if is_golem
+        else round(phys_power * 1.1 + mag_power * 1.1 + max_hp * 0.25 + eff_def * 1.8 + total["agi"] * 2.2)
+    )
+
+    return {
+        "totalStats": total,
+        "isGolem": is_golem,
+        "maxHp": max_hp,
+        "maxStm": max_stm,
+        "physPower": phys_power,
+        "magPower": mag_power,
+        "defense": eff_def,
+        "damageReductionPct": round(dr * 100, 1),
+        "initiative": round(total["agi"] + player["level"] * 0.5, 1),
+        "critChance": calc_crit_chance(total["agi"]),
+        "critDamage": calc_crit_damage(total["agi"]),
+        "combatPower": combat_power,
+    }
+
+
+def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> dict[str, Any]:
+    """시작 캐릭터: 0차 기본 직업 [모험가], Lv.1, 3스탯."""
+    player: dict[str, Any] = {
+        "userId": str(user_id),
+        "slotIndex": slot_index,
+        "name": display_name,
+        "classId": STARTER_CLASS["id"],
+        "level": 1,
+        "exp": 0,
+        "expToNext": get_exp_to_next(1),
+        "gold": 120,
+        "baseStats": dict(STARTER_CLASS["baseStats"]),
+        "statPoints": START_STAT_POINTS,
+        "equipped": {
+            "weapon": STARTER_CLASS["starterEquipmentIds"]["weapon"],
+            "armor": STARTER_CLASS["starterEquipmentIds"]["armor"],
+            "offhand": None,
+            "accessory": None,
+        },
+        "inventory": ["r_slime_charm"],
+        "consumables": {
+            "pot_hp_small": 3,
+            "pot_stm_small": 2,
+            "pot_hp_mid": 0,
+        },
+        "advancementTier1": None,
+        "advancementTier2": None,
+        "advancementTier3": None,
+        "hiddenClassUnlocked": False,
+        "dailyClaimedAt": 0,
+        "statsRecord": {
+            "monstersDefeated": 0,
+            "dungeonsCleared": 0,
+            "orcChieftainSolos": 0,
+            "fadedGolemDefeatedAsAdventurer": False,
+        },
+    }
+    d = compute_derived_stats(player)
+    player["hp"] = d["maxHp"]
+    player["stm"] = d["maxStm"]
+    return player
+
+
+def convert_player_to_golem(player: dict[str, Any]) -> int:
+    """골렘 전직 시 물리/마법 공격 스탯을 0으로 고정하고, 기존 투자 스탯을 환급."""
+    refunded = int(player["baseStats"].get("physAtk", 0)) + int(player["baseStats"].get("magAtk", 0))
+    player["classId"] = HIDDEN_CLASS["id"]
+    player["baseStats"]["physAtk"] = 0
+    player["baseStats"]["magAtk"] = 0
+    player["statPoints"] += refunded
+    player["advancementTier1"] = None
+    player["advancementTier2"] = None
+    player["advancementTier3"] = None
+    d = compute_derived_stats(player)
+    player["hp"] = d["maxHp"]
+    player["stm"] = d["maxStm"]
+    return refunded
+
+
+def _base_combatant_status() -> dict[str, Any]:
+    return {
+        "shield": 0,
+        "tauntTurns": 0,
+        "stunTurns": 0,
+        "buffTurns": 0,
+        "dodgeBonusPct": 0,
+        "critChanceBonus": 0,
+        "critDmgBonus": 0,
+        "damageBuffPct": 0,
+        "vulnPct": 0,
+        "reflectTurns": 0,
+        "reflectPct": 0,
+        "parryTurns": 0,
+        "parryReducePct": 0,
+        "dmgTakenThisTurn": 0,
+        "guardTurns": 0,
+        "dmgReduceTurns": 0,
+        "dmgReducePct": 0,
+        "storeBlockedPct": 0,
+        "storedOffenseDamage": 0,
+        "atkDownTurns": 0,
+        "atkDownPct": 0,
+        "defDownTurns": 0,
+        "defDownPct": 0,
+        "poisonTurns": 0,
+        "poisonDmg": 0,
+        "cooldowns": {},
+    }
+
+
+def player_to_combatant(player: dict[str, Any]) -> dict[str, Any]:
+    d = compute_derived_stats(player)
+    cls_name = get_display_class_name(player)
+    unit = {
+        "id": f"user_{player['userId']}",
+        "userId": str(player["userId"]),
+        "name": f"{player['name']} ({cls_name})",
+        "isPlayer": True,
+        "isBot": False,
+        "classId": player["classId"],
+        "isGolem": player["classId"] == HIDDEN_CLASS["id"],
+        "maxHp": d["maxHp"],
+        "hp": min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"])))),
+        "maxStm": d["maxStm"],
+        "stm": min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"])))),
+        "physPower": d["physPower"],
+        "magPower": d["magPower"],
+        "def": d["defense"],
+        "agi": d["totalStats"]["agi"],
+        "critChance": d["critChance"],
+        "critDamage": d["critDamage"],
+        "skills": get_unlocked_skills(player),
+    }
+    unit.update(_base_combatant_status())
+    return unit
+
+
+def create_ai_ally_combatant(class_id: str, target_level: int) -> dict[str, Any]:
+    cls = get_class_meta(class_id)
+    lv = max(1, target_level)
+    prim = cls.get("primaryStats") or []
+    base = cls["baseStats"]
+    stats = {
+        "physAtk": base["physAtk"] + round((lv - 1) * (1.8 if "physAtk" in prim else 0.6)),
+        "magAtk": base["magAtk"] + round((lv - 1) * (1.8 if "magAtk" in prim else 0.5)),
+        "vit": base["vit"] + round((lv - 1) * (1.9 if "vit" in prim else 0.9)),
+        "def": base["def"] + round((lv - 1) * (3.0 if "def" in prim else 1.1)),
+        "agi": base["agi"] + round((lv - 1) * (1.8 if "agi" in prim else 0.8)),
+        "stm": base["stm"] + round((lv - 1) * (1.8 if "stm" in prim else 0.7)),
+    }
+    max_hp = round(80 + stats["vit"] * 14 + lv * 10)
+    max_stm = round(40 + stats["stm"] * 6 + lv * 3)
+    unit = {
+        "id": f"ai_{class_id}_{random.randint(1000, 9999)}",
+        "name": PARTY_BOT_NAMES.get(class_id, cls["name"]),
+        "isPlayer": True,
+        "isBot": True,
+        "classId": class_id,
+        "isGolem": False,
+        "maxHp": max_hp,
+        "hp": max_hp,
+        "maxStm": max_stm,
+        "stm": max_stm,
+        "physPower": round(stats["physAtk"] * 2 + lv * 3.0),
+        "magPower": round(stats["magAtk"] * 2 + lv * 3.0),
+        "def": stats["def"],
+        "agi": stats["agi"],
+        "critChance": calc_crit_chance(stats["agi"]),
+        "critDamage": calc_crit_damage(stats["agi"]),
+        "skills": get_unlocked_skills(class_id, lv + 1),
+    }
+    unit.update(_base_combatant_status())
+    return unit
+
+
+def monster_to_combatant(monster_id: str, idx: int = 0) -> dict[str, Any]:
+    m = get_monster_by_id(monster_id)
+    assert m is not None, f"Unknown monster: {monster_id}"
+    unit = {
+        "id": f"mob_{monster_id}_{idx}",
+        "name": f"{m['name']} #{idx + 1}" if idx > 0 else m["name"],
+        "isPlayer": False,
+        "isBot": False,
+        "isGolem": False,
+        "monsterId": m["id"],
+        "maxHp": m["hp"],
+        "hp": m["hp"],
+        "maxStm": 100,
+        "stm": 100,
+        "physPower": m["physPower"],
+        "magPower": m["magPower"],
+        "def": m["def"],
+        "agi": m["agi"],
+        "critChance": calc_crit_chance(m["agi"] * 0.5),
+        "critDamage": 145.0,
+    }
+    unit.update(_base_combatant_status())
+    return unit
+
+
+def resolve_turn_order(allies: list[dict[str, Any]], enemies: list[dict[str, Any]], priority_ids: set[str] | None = None) -> list[str]:
+    p_ids = priority_ids or set()
+    units = [u for u in [*allies, *enemies] if u["hp"] > 0]
+    units.sort(key=lambda u: (0 if u["id"] in p_ids else 1, -u["agi"], 0 if u["isPlayer"] else 1, u["id"]))
+    return [u["id"] for u in units]
+
+
+def resolve_damage(
+    *,
+    raw_power: float,
+    target_def: float,
+    target_is_golem: bool = False,
+    target_dodge_pct: float = 0,
+    target_def_down_pct: float = 0,
+    target_vuln_pct: float = 0,
+    ignore_def_pct: float = 0,
+    attacker_atk_down_pct: float = 0,
+    crit_chance: float = 5,
+    crit_damage: float = 150,
+    extra_crit_chance: float = 0,
+    extra_crit_damage: float = 0,
+    crit_extra_bonus_pct: float = 0,
+    attacker_dmg_buff_pct: float = 0,
+    multiplier: float = 1.0,
+) -> dict[str, Any]:
+    if target_dodge_pct > 0 and random.random() * 100 < target_dodge_pct:
+        return {"dodged": True, "damage": 0, "isCrit": False, "reductionPct": 0.0}
+
+    eff_def = max(0.0, target_def * (1.0 - target_def_down_pct / 100.0) * (1.0 - ignore_def_pct / 100.0))
+    reduction = calc_damage_reduction(eff_def)
+    variance = 0.92 + random.random() * 0.16
+
+    is_crit = (not target_is_golem) and (random.random() * 100 < min(95.0, crit_chance + extra_crit_chance))
+
+    atk_factor = max(0.25, 1.0 - attacker_atk_down_pct / 100.0)
+    vuln_factor = 1.0 + target_vuln_pct / 100.0
+    total_mult = (
+        (multiplier + (crit_extra_bonus_pct / 100.0 if (is_crit and crit_extra_bonus_pct) else 0.0))
+        * (1.0 + attacker_dmg_buff_pct / 100.0)
+        * atk_factor
+        * vuln_factor
+    )
+    crit_mult = (crit_damage + extra_crit_damage) / 100.0 if is_crit else 1.0
+
+    dmg = max(1, round(raw_power * total_mult * (1.0 - reduction) * crit_mult * variance))
+    return {
+        "dodged": False,
+        "damage": dmg,
+        "isCrit": is_crit,
+        "reductionPct": round(reduction * 100, 1),
+    }
+
+
+def apply_damage_with_mitigation(target: dict[str, Any], incoming_damage: int) -> dict[str, int]:
+    """패링/피해감소/보호막을 적용하고 실제 피해 및 막은 피해를 반환."""
+    remaining = max(0, int(incoming_damage))
+    reduced_by_skill = 0
+
+    # 방어 태세 (40% 경감) / 패링 / 피해감소 (골렘 디펜스 등)
+    best_reduce = 0
+    if target.get("guardTurns", 0) > 0:
+        best_reduce = max(best_reduce, 40)
+    if target.get("dmgReduceTurns", 0) > 0:
+        best_reduce = max(best_reduce, int(target.get("dmgReducePct", 0)))
+    if target.get("parryTurns", 0) > 0:
+        best_reduce = max(best_reduce, int(target.get("parryReducePct", 0)))
+    if best_reduce > 0:
+        after_reduce = max(0, round(remaining * (1.0 - best_reduce / 100.0)))
+        reduced_by_skill = remaining - after_reduce
+        remaining = after_reduce
+
+    absorbed = 0
+    if target.get("shield", 0) > 0 and remaining > 0:
+        absorbed = min(int(target["shield"]), remaining)
+        target["shield"] -= absorbed
+        remaining -= absorbed
+
+    prev_hp = target["hp"]
+    target["hp"] = max(0, prev_hp - remaining)
+    hp_lost = prev_hp - target["hp"]
+    total_blocked = reduced_by_skill + absorbed
+
+    target["dmgTakenThisTurn"] = target.get("dmgTakenThisTurn", 0) + hp_lost
+
+    if target.get("storeBlockedPct", 0) > 0 and total_blocked > 0:
+        stored = round(total_blocked * (target["storeBlockedPct"] / 100.0))
+        target["storedOffenseDamage"] = target.get("storedOffenseDamage", 0) + stored
+
+    return {
+        "hpLost": hp_lost,
+        "absorbedByShield": absorbed,
+        "reducedBySkill": reduced_by_skill,
+        "totalBlocked": total_blocked,
+    }
+
+
+def grant_exp(player: dict[str, Any], gained_exp: int) -> int:
+    if player["level"] >= CURRENT_LEVEL_CAP:
+        player["exp"] = 0
+        player["expToNext"] = get_exp_to_next(player["level"])
+        return 0
+    player["exp"] += gained_exp
+    levels_gained = 0
+    while player["exp"] >= player["expToNext"] and player["level"] < CURRENT_LEVEL_CAP:
+        player["exp"] -= player["expToNext"]
+        player["level"] += 1
+        player["statPoints"] += STAT_POINTS_PER_LEVEL
+        player["expToNext"] = get_exp_to_next(player["level"])
+        levels_gained += 1
+    if player["level"] >= CURRENT_LEVEL_CAP:
+        player["exp"] = 0
+    if levels_gained > 0:
+        d = compute_derived_stats(player)
+        player["hp"] = d["maxHp"]
+        player["stm"] = d["maxStm"]
+    return levels_gained
+
+
+def bar(current: int, maximum: int, length: int = 10) -> str:
+    ratio = max(0.0, min(1.0, current / maximum)) if maximum > 0 else 0.0
+    filled = round(ratio * length)
+    return "█" * filled + "░" * (length - filled)
+
+
+def format_equip_bonuses(item: dict[str, Any] | None) -> str:
+    if not item or not item.get("bonuses"):
+        return "-"
+    b = item["bonuses"]
+    parts = []
+    for k, label in (
+        ("physAtk", "물공"),
+        ("magAtk", "마공"),
+        ("vit", "체력"),
+        ("def", "방어"),
+        ("agi", "민첩"),
+        ("stm", "기력"),
+        ("flatPhysPower", "물리피해"),
+        ("flatMagPower", "마법피해"),
+    ):
+        val = b.get(k)
+        if val:
+            parts.append(f"{label} {val:+d}")
+    return " · ".join(parts) or "-"
