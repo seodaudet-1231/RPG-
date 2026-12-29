@@ -45,8 +45,8 @@ def _cid(owner_id: str | int, action: str, param: str = "") -> str:
 
 
 def _new_view() -> discord.ui.View:
-    # 라우팅은 Bot.on_interaction에서 custom_id로 일괄 처리
-    return discord.ui.View(timeout=None)
+    # 라우팅은 Bot.on_interaction에서 custom_id로 일괄 처리하므로 View 캐시는 자동 만료시켜 메모리 누수 방지
+    return discord.ui.View(timeout=180)
 
 
 def build_slot_view(user_id: str | int, account: dict[str, Any] | None) -> tuple[discord.Embed, discord.ui.View]:
@@ -652,7 +652,7 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
 
     _add_skill_buttons(
         view,
-        _cid(player["userId"], "cbt", ""),
+        f"{_cid(player['userId'], 'cbt')}:",
         hero,
         player,
         living_enemy_count=living_cnt,

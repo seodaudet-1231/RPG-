@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+import traceback
 from typing import Any
 
 import discord
@@ -212,9 +213,15 @@ class FantasyRpgBot(discord.Client):
             session["messageId"] = interaction.message.id if interaction.message else None
             embed, view = build_combat_view(session, user)
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        await interaction.response.send_message("올바르지 않은 파티 요청입니다.", ephemeral=True)
 
     async def _handle_party_combat_button(self, interaction: discord.Interaction, custom_id: str) -> None:
         parts = custom_id.split(":")
+        if len(parts) < 3:
+            await interaction.response.send_message("올바르지 않은 버튼입니다.", ephemeral=True)
+            return
         session_id = parts[1]
         action = parts[2]
         param = ":".join(parts[3:])
@@ -287,9 +294,15 @@ class FantasyRpgBot(discord.Client):
             outcome = flee_session(session)
             embed, view = build_result_view(outcome, user)
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        await interaction.response.send_message("올바르지 않은 파티 전투 요청입니다.", ephemeral=True)
 
     async def _handle_rpg_component(self, interaction: discord.Interaction, custom_id: str) -> None:
         parts = custom_id.split(":")
+        if len(parts) < 3:
+            await interaction.response.send_message("올바르지 않은 버튼입니다.", ephemeral=True)
+            return
         owner_id = parts[1]
         action = parts[2]
         param = ":".join(parts[3:])
@@ -566,6 +579,9 @@ class FantasyRpgBot(discord.Client):
             outcome = step_combat_turn(player, session, param)
             embed, view = build_combat_view(session, player) if outcome["status"] == "continue" else build_result_view(outcome, player)
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        await interaction.response.send_message("이미 만료되었거나 지원하지 않는 버튼입니다.", ephemeral=True)
 
     async def on_interaction(self, interaction: discord.Interaction) -> None:
         if interaction.type != discord.InteractionType.component:
@@ -580,8 +596,11 @@ class FantasyRpgBot(discord.Client):
                 await self._handle_party_button(interaction, custom_id)
             elif custom_id.startswith("rpg:"):
                 await self._handle_rpg_component(interaction, custom_id)
+            if custom_id.startswith(("ptc:", "pt:", "rpg:")) and not interaction.response.is_done():
+                await interaction.response.send_message("요청을 처리하지 못했습니다. 명령어를 다시 입력해 주세요.", ephemeral=True)
         except Exception as err:
-            print(f"[on_interaction] 오류: {err}")
+            print(f"[on_interaction] 오류 ({custom_id}): {err}")
+            traceback.print_exc()
             msg = "요청 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
             try:
                 if interaction.response.is_done():
