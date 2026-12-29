@@ -140,12 +140,6 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
     mag_power = 0 if is_golem else max(1, round(total["magAtk"] * 2 + player["level"] * 2 + flat_mag))
     dr = calc_damage_reduction(eff_def)
 
-    combat_power = (
-        round(max_hp * 0.35 + eff_def * 3.8 + max_stm * 1.1)
-        if is_golem
-        else round(phys_power * 1.1 + mag_power * 1.1 + max_hp * 0.25 + eff_def * 1.8 + total["agi"] * 2.2)
-    )
-
     return {
         "totalStats": total,
         "isGolem": is_golem,
@@ -158,7 +152,6 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
         "initiative": round(total["agi"] + player["level"] * 0.5, 1),
         "critChance": calc_crit_chance(total["agi"]),
         "critDamage": calc_crit_damage(total["agi"]),
-        "combatPower": combat_power,
     }
 
 

@@ -12,7 +12,6 @@ import discord
 from .combat import get_selected_target
 from .formulas import (
     bar,
-    calc_damage_reduction,
     compute_derived_stats,
     format_equip_bonuses,
     get_display_class_name,
@@ -80,7 +79,7 @@ def build_slot_view(user_id: str | int, account: dict[str, Any] | None) -> tuple
             mark = " [사용 중]" if active_slot == idx else ""
             embed.add_field(
                 name=f"슬롯 {idx + 1}{mark} — {p['name']} · Lv.{p['level']} {get_display_class_name(p)}",
-                value=f"HP {p['hp']}/{d['maxHp']} · 기력 {p['stm']}/{d['maxStm']} · 전투력 {d['combatPower']} · 골드 {p['gold']}G",
+                value=f"HP {p['hp']}/{d['maxHp']} · 기력 {p['stm']}/{d['maxStm']} · 골드 {p['gold']}G",
                 inline=False,
             )
             view.add_item(
@@ -132,10 +131,10 @@ def build_status_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
         value=f"{d['initiative']} / 치명타 면역" if d["isGolem"] else f"{d['initiative']} / {d['critChance']}% ({d['critDamage']}%)",
         inline=True,
     )
-    embed.add_field(name="전투력 / 골드", value=f"{d['combatPower']} / {player['gold']} G", inline=True)
-    embed.add_field(name="잔여 스탯 포인트", value=f"{player['statPoints']} pt", inline=True)
+    embed.add_field(name="골드", value=f"{player['gold']} G", inline=True)
+    embed.add_field(name="잔여 스탯", value=f"{player['statPoints']} pt", inline=True)
     rec = player["statsRecord"]
-    embed.add_field(name="기록", value=f"처치 {rec['monstersDefeated']} · 던전 {rec['dungeonsCleared']}", inline=True)
+    embed.add_field(name="전적", value=f"처치 {rec['monstersDefeated']} · 던전 {rec['dungeonsCleared']}", inline=True)
     embed.add_field(name="착용 장비", value="\n".join(eq_lines), inline=False)
 
     if d["isGolem"]:
@@ -143,6 +142,25 @@ def build_status_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
     else:
         embed.set_footer(text=f"현재 상한 Lv.{CURRENT_LEVEL_CAP} (최대 Lv.{MAX_LEVEL})")
     return embed, None
+
+
+def build_rest_embed(before_hp: int, before_stm: int, max_hp: int, max_stm: int) -> discord.Embed:
+    hp_gain = max(0, max_hp - before_hp)
+    stm_gain = max(0, max_stm - before_stm)
+    if hp_gain == 0 and stm_gain == 0:
+        return discord.Embed(
+            color=COLORS["neutral"],
+            title="휴식",
+            description=f"이미 체력과 기력이 가득 차 있습니다. (HP {max_hp}/{max_hp} · 기력 {max_stm}/{max_stm})",
+        )
+    return discord.Embed(
+        color=COLORS["success"],
+        title="휴식 완료",
+        description=(
+            f"HP: **{before_hp} → {max_hp}** (+{hp_gain})\n"
+            f"기력: **{before_stm} → {max_stm}** (+{stm_gain})"
+        ),
+    )
 
 
 def build_stats_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
@@ -190,14 +208,14 @@ def build_stats_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
             ],
         )
     )
-    for k in avail[:5]:
+    for idx, k in enumerate(avail):
         view.add_item(
             discord.ui.Button(
                 custom_id=_cid(player["userId"], "stat_btn", f"{k}_3"),
                 label=f"{STAT_META[k]['short']} +3",
                 style=discord.ButtonStyle.secondary,
                 disabled=player["statPoints"] < 3,
-                row=1,
+                row=1 if idx < 3 else 2,
             )
         )
     return embed, view
@@ -325,7 +343,12 @@ def build_skills_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
     if meta.get("passiveName"):
         embed.add_field(name=f"패시브 · {meta['passiveName']}", value=meta["passiveSummary"], inline=False)
     for idx, s in enumerate(skills, 1):
-        meta_txt = f" (기력 {s['stmCost']} · 쿨 {s['cooldown']}턴)" if s.get("stmCost", 0) > 0 else ""
+        parts = []
+        if s.get("stmCost", 0) > 0:
+            parts.append(f"기력 {s['stmCost']}")
+        if s.get("cooldown", 0) > 0:
+            parts.append(f"쿨 {s['cooldown']}턴")
+        meta_txt = f" ({' · '.join(parts)})" if parts else ""
         embed.add_field(name=f"{idx}스킬 · {s['name']}{meta_txt}", value=s["description"], inline=False)
     return embed, None
 
@@ -449,7 +472,7 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
 
 def build_hunt_picker_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
     lines = [
-        f"• **{m['name']}** ({m['levelRange']}) — HP {m['hp']} · 물공 {m['physPower']} · 방어 {m['def']}({calc_damage_reduction(m['def']) * 100:.0f}%) · 민첩 {m['agi']} · 보상 {m['expReward']}EXP/{m['goldReward']}G"
+        f"• **{m['name']}** ({m['levelRange']}) — HP {m['hp']} · 공격 {m['physPower']} · 방어 {m['def']} · 보상 {m['expReward']}EXP / {m['goldReward']}G"
         for m in MONSTERS
     ]
     embed = discord.Embed(color=COLORS["danger"], title="사냥터 몬스터 선택", description="\n".join(lines))
@@ -746,11 +769,19 @@ def build_dungeon_lobby_view(room: dict[str, Any]) -> tuple[discord.Embed, disco
 
 
 def build_leaderboard_view(all_players: list[dict[str, Any]]) -> tuple[discord.Embed, discord.ui.View | None]:
-    scored = [(p, compute_derived_stats(p)["combatPower"]) for p in all_players]
-    scored.sort(key=lambda item: (item[0]["level"], item[1]), reverse=True)
+    ranked = sorted(
+        all_players,
+        key=lambda p: (
+            p["level"],
+            p["statsRecord"]["monstersDefeated"],
+            p["statsRecord"]["dungeonsCleared"],
+            p["gold"],
+        ),
+        reverse=True,
+    )[:10]
     desc = "\n".join(
-        f"`{i + 1:02d}.` **{p['name']}** — Lv.{p['level']} {get_display_class_name(p)} · 전투력 {cp} · 처치 {p['statsRecord']['monstersDefeated']}"
-        for i, (p, cp) in enumerate(scored[:10])
+        f"`{i + 1:02d}.` **{p['name']}** — Lv.{p['level']} {get_display_class_name(p)} · 처치 {p['statsRecord']['monstersDefeated']} · 던전 {p['statsRecord']['dungeonsCleared']}"
+        for i, p in enumerate(ranked)
     ) or "아직 등록된 모험가가 없습니다."
     return discord.Embed(color=COLORS["primary"], title="서버 모험가 랭킹 (상위 10명)", description=desc), None
 

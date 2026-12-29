@@ -67,6 +67,7 @@ from .ui import (
     build_hunt_picker_view,
     build_leaderboard_view,
     build_party_action_picker_view,
+    build_rest_embed,
     build_result_view,
     build_shop_view,
     build_skills_view,
@@ -753,12 +754,15 @@ class FantasyRpgBot(discord.Client):
             p = await self._require_player(interaction)
             if not p:
                 return
+            if get_active_combat(interaction.user.id):
+                await interaction.response.send_message("전투 중에는 휴식할 수 없습니다.", ephemeral=True)
+                return
             d = compute_derived_stats(p)
+            before_hp, before_stm = p["hp"], p["stm"]
             p["hp"] = d["maxHp"]
             p["stm"] = d["maxStm"]
             set_player(p)
-            embed, view = build_status_view(p)
-            await interaction.response.send_message(**_send_kwargs(embed, view))
+            await interaction.response.send_message(embed=build_rest_embed(before_hp, before_stm, d["maxHp"], d["maxStm"]))
 
         @self.tree.command(name="출석", description="일일 출석 보상 수령 (골드 100 · 물약 2)")
         async def cmd_daily(interaction: discord.Interaction) -> None:
