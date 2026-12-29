@@ -34,7 +34,6 @@ from .game_data import (
     COLORS,
     DAILY_COOLDOWN_MS,
     DUNGEONS,
-    HIDDEN_CLASS,
     MAX_CHARACTER_SLOTS,
     MONSTERS,
     START_STAT_POINTS,
@@ -89,8 +88,6 @@ def _edit_kwargs(embed: discord.Embed, view: discord.ui.View | None) -> dict[str
 def allocate_stat(player: dict[str, Any], key: str, amount: int) -> str | None:
     if key not in STAT_META:
         return "올바른 스탯 항목이 아닙니다."
-    if player["classId"] == HIDDEN_CLASS["id"] and key in ("physAtk", "magAtk"):
-        return "[부동(不動)] 패시브로 인해 골렘은 물리/마법 공격 스탯을 올릴 수 없습니다."
     if amount <= 0:
         return "투자 수치는 1 이상이어야 합니다."
     if player["statPoints"] < amount:
@@ -99,8 +96,7 @@ def allocate_stat(player: dict[str, Any], key: str, amount: int) -> str | None:
     player["statPoints"] -= amount
     d = compute_derived_stats(player)
     if key == "vit":
-        gain = 21 if player["classId"] == HIDDEN_CLASS["id"] else 14
-        player["hp"] = min(d["maxHp"], player["hp"] + amount * gain)
+        player["hp"] = min(d["maxHp"], player["hp"] + amount * 14)
     if key == "stm":
         player["stm"] = min(d["maxStm"], player["stm"] + amount * 6)
     set_player(player)
@@ -372,7 +368,8 @@ class FantasyRpgBot(discord.Client):
             if player["level"] < item["levelReq"]:
                 await interaction.response.send_message(f"요구 레벨(Lv.{item['levelReq']})이 부족합니다.", ephemeral=True)
                 return
-            if item.get("allowedClasses") and player["classId"] not in item["allowedClasses"]:
+            allowed = item.get("allowedClasses")
+            if allowed and player["classId"] not in allowed and not (player["classId"] == "mimic" and "adventurer" in allowed):
                 await interaction.response.send_message("현재 직업은 착용할 수 없는 장비입니다.", ephemeral=True)
                 return
             player["inventory"].remove(iid)
@@ -513,7 +510,7 @@ class FantasyRpgBot(discord.Client):
         if action == "advance":
             tier_str, node_id = param.split("_", 1)
             tier_num = int(tier_str)
-            if player["classId"] in (STARTER_CLASS["id"], HIDDEN_CLASS["id"]):
+            if player["classId"] == STARTER_CLASS["id"]:
                 await interaction.response.send_message("먼저 Lv.5에 1차 전직을 완료해야 합니다.", ephemeral=True)
                 return
             if tier_num < 2:

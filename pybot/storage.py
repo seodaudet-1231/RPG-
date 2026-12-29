@@ -1,10 +1,9 @@
-"""FANTASY — 계정당 2슬롯 + 전 서버 유일 히든 소유권 JSON 저장소."""
+"""FANTASY — 계정당 2슬롯 JSON 저장소."""
 
 from __future__ import annotations
 
 import json
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -12,11 +11,9 @@ from .game_data import MAX_CHARACTER_SLOTS
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PLAYERS_FILE = DATA_DIR / "players.json"
-GLOBAL_FILE = DATA_DIR / "global.json"
 
 _lock = threading.RLock()
 _accounts: dict[str, dict[str, Any]] = {}
-_global: dict[str, Any] = {"hiddenOwners": {}}
 
 
 def _ensure_dir() -> None:
@@ -35,7 +32,7 @@ def _normalize_account(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_data() -> None:
-    global _accounts, _global
+    global _accounts
     with _lock:
         _ensure_dir()
         if PLAYERS_FILE.is_file():
@@ -46,17 +43,6 @@ def load_data() -> None:
                 _accounts = {}
         else:
             _accounts = {}
-
-        if GLOBAL_FILE.is_file():
-            try:
-                raw_global = json.loads(GLOBAL_FILE.read_text(encoding="utf-8"))
-                if not isinstance(raw_global.get("hiddenOwners"), dict):
-                    raw_global["hiddenOwners"] = {}
-                _global = raw_global
-            except Exception:
-                _global = {"hiddenOwners": {}}
-        else:
-            _global = {"hiddenOwners": {}}
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -69,11 +55,6 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
 def save_players() -> None:
     with _lock:
         _atomic_write_json(PLAYERS_FILE, _accounts)
-
-
-def save_global() -> None:
-    with _lock:
-        _atomic_write_json(GLOBAL_FILE, _global)
 
 
 def get_account(user_id: str | int) -> dict[str, Any] | None:
@@ -146,23 +127,3 @@ def get_all_players() -> list[dict[str, Any]]:
                 if p:
                     out.append(p)
         return out
-
-
-def get_hidden_owner(hidden_id: str) -> dict[str, Any] | None:
-    with _lock:
-        return _global["hiddenOwners"].get(hidden_id)
-
-
-def claim_hidden_class(hidden_id: str, player: dict[str, Any]) -> bool:
-    """전 서버 1명 선점 보장."""
-    with _lock:
-        if hidden_id in _global["hiddenOwners"]:
-            return False
-        _global["hiddenOwners"][hidden_id] = {
-            "userId": str(player["userId"]),
-            "slotIndex": int(player.get("slotIndex", 0)),
-            "name": player["name"],
-            "claimedAt": int(time.time() * 1000),
-        }
-        save_global()
-        return True

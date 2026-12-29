@@ -1,7 +1,7 @@
 """FANTASY — 게임 데이터 (Python / discord.py).
 
-- 레벨 상한: 최대 65레벨 (현재 개방 상한: 25레벨)
-- 0차 모험가: 2스킬 / 1차·2차·히든 직업: 각 3스킬
+- 레벨 상한: 최대 65레벨 (현재 개방 상한: 30레벨)
+- 0차 모험가: 2스킬 / 1차·2차 직업: 각 3스킬
 - 전직 구조:
   * 0차 (Lv.1 시작): 모험가
   * 1차 전직 (Lv.5): 전사 / 궁수 / 마법사 / 사제
@@ -11,7 +11,6 @@
     - 마법사 → 대마도사(정통 딜러+약골), 흑마법사(디버퍼), 마검사(자신 버프+딜러)
     - 사제 → 비숍(버퍼), 성기사(탱+힐), 고행자(매우 약함)
   * 3차 전직 (Lv.40): 추후 확정 (미정 슬롯)
-  * 전 서버 유일 히든 직업: 골렘 (모험가로 Lv.20 잊혀진 골렘 처치)
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ from typing import Any
 
 DEFENSE_CURVE_CONSTANT = 100  # DR = DEF / (DEF + 100)
 MAX_LEVEL = 65
-CURRENT_LEVEL_CAP = 25
+CURRENT_LEVEL_CAP = 30
 START_STAT_POINTS = 3
 STAT_POINTS_PER_LEVEL = 3
 MAX_CHARACTER_SLOTS = 2
@@ -37,7 +36,6 @@ COLORS = {
     "success": 0x23A559,
     "warning": 0xF0B232,
     "danger": 0xDA373C,
-    "hidden": 0xC084FC,
     "neutral": 0x4E5058,
 }
 
@@ -377,6 +375,37 @@ STARTER_CLASS: dict[str, Any] = {
             "targetType": "self",
             "healMaxHpPct": 15,
             "unlockLevel": 1,
+        },
+    ],
+}
+
+# 무직(모험가) Lv.30 도달 시 해금되는 히든 직업 (일반 목록 미노출)
+MIMIC_CLASS: dict[str, Any] = {
+    "id": "mimic",
+    "name": "흉내쟁이",
+    "role": "특수 · 모방",
+    "tier": 0,
+    "requiredLevel": 30,
+    "primaryStats": ["physAtk", "magAtk", "agi"],
+    "description": "끝까지 어떤 길도 고르지 않은 모험가가 도달한 경지. 단 하나의 스킬 [흉내]로 네 가지 초월기를 무작위로 재현합니다.",
+    "passiveName": "백지",
+    "passiveSummary": "때묻지 않은 순수한 영혼, 그 누구든 될 수 있으니.",
+    "color": 0xE879F9,
+    "baseStats": {"physAtk": 9, "magAtk": 6, "vit": 10, "def": 8, "agi": 9, "stm": 9},
+    "starterEquipmentIds": {"weapon": "w_wooden_club", "armor": "a_linen_tunic"},
+    "skills": [
+        {
+            "id": "sk_mimic",
+            "name": "흉내",
+            "description": (
+                "무작위로 초(超)-일격(600%), 초(超)-속사(125%×3~5타), "
+                "초(超)-마나샷(450%+화상/빙결/마비 2턴), 초(超)-성광(체력 60% 회복) 중 하나를 사용한다."
+            ),
+            "stmCost": 18,
+            "cooldown": 0,
+            "kind": "mimic",
+            "targetType": "enemy",
+            "unlockLevel": 30,
         },
     ],
 }
@@ -1342,59 +1371,6 @@ CLASSES: list[dict[str, Any]] = [
     },
 ]
 
-# 전 서버 유일 1명 히든 직업: 골렘 (3스킬)
-HIDDEN_CLASS: dict[str, Any] = {
-    "id": "golem",
-    "name": "골렘",
-    "role": "전 서버 유일 히든 직업",
-    "uniqueServerWide": True,
-    "color": 0xA8A29E,
-    "description": "모험가로 Lv.20 보스 [잊혀진 골렘]을 처치해 얻는 전 서버 유일 히든 직업.",
-    "passiveName": "부동(不動)",
-    "passiveSummary": (
-        "모든 상태이상 무효 · 치명타 면역 · 체력/방어력 스탯 효율 +50% · "
-        "물리/마법 공격 스탯 0 고정(사라진 스탯은 자유 분배 포인트로 환급)"
-    ),
-    "unlockConditionLabel": "기본 직업 [모험가]로 Lv.20 [잊혀진 골렘] 처치 (전 서버 1명 한정)",
-    "baseStats": {"physAtk": 0, "magAtk": 0, "vit": 18, "def": 22, "agi": 6, "stm": 12},
-    "skills": [
-        {
-            "id": "sk_golem_defense",
-            "name": "디펜스",
-            "description": "최대 체력 15% 보호막 + 1턴간 피해 감소 50%. 이번 턴 막은 피해의 75%를 [오펜스]에 저장.",
-            "stmCost": 16,
-            "cooldown": 0,
-            "kind": "golem_defense",
-            "targetType": "self",
-            "shieldMaxHpPct": 15,
-            "dmgReducePct": 50,
-            "storeBlockedPct": 75,
-            "unlockLevel": 1,
-        },
-        {
-            "id": "sk_golem_offense",
-            "name": "오펜스",
-            "description": "[디펜스]로 저장된 피해를 방출. 공격 스탯 무시, 방어력에 따라 데미지가 증폭된다.",
-            "stmCost": 18,
-            "cooldown": 0,
-            "kind": "golem_offense",
-            "targetType": "enemy",
-            "unlockLevel": 1,
-        },
-        {
-            "id": "sk_golem_tbd",
-            "name": "3스킬 (현재 미정)",
-            "description": "현재 미정인 히든 직업 스킬 슬롯.",
-            "stmCost": 0,
-            "cooldown": 0,
-            "kind": "tbd",
-            "disabled": True,
-            "targetType": "self",
-            "unlockLevel": 99,
-        },
-    ],
-}
-
 MONSTERS: list[dict[str, Any]] = [
     {
         "id": "slime",
@@ -1528,7 +1504,6 @@ MONSTERS: list[dict[str, Any]] = [
         "level": 20,
         "levelRange": "Lv.20 (보스)",
         "isBoss": True,
-        "isHiddenBoss": True,
         "region": "잊혀진 석조 유적",
         "hp": 2100,
         "physPower": 118,
@@ -1611,7 +1586,7 @@ _MONSTER_BY_ID: dict[str, dict[str, Any]] = {m["id"]: m for m in MONSTERS}
 _DUNGEON_BY_ID: dict[str, dict[str, Any]] = {d["id"]: d for d in DUNGEONS}
 _CLASS_BY_ID: dict[str, dict[str, Any]] = {
     STARTER_CLASS["id"]: STARTER_CLASS,
-    HIDDEN_CLASS["id"]: HIDDEN_CLASS,
+    MIMIC_CLASS["id"]: MIMIC_CLASS,
     **{c["id"]: c for c in CLASSES},
 }
 _ADV_NODE_BY_KEY: dict[tuple[str, str, str], dict[str, Any]] = {

@@ -26,7 +26,6 @@ from .game_data import (
     CURRENT_LEVEL_CAP,
     DUNGEONS,
     EQUIPMENT,
-    HIDDEN_CLASS,
     MAX_LEVEL,
     MONSTERS,
     PARTY_BOT_NAMES,
@@ -120,27 +119,16 @@ def build_status_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
             "```"
         ),
     )
-    embed.add_field(
-        name="공격 스탯 (부동 고정)" if d["isGolem"] else "물리 / 마법 공격력",
-        value="0 / 0 (방어력 증폭 사용)" if d["isGolem"] else f"{d['physPower']} / {d['magPower']}",
-        inline=True,
-    )
+    embed.add_field(name="물리 / 마법 공격력", value=f"{d['physPower']} / {d['magPower']}", inline=True)
     embed.add_field(name="방어력 (피해감소)", value=f"{d['defense']} ({d['damageReductionPct']}%)", inline=True)
-    embed.add_field(
-        name="선공 / 치명타",
-        value=f"{d['initiative']} / 치명타 면역" if d["isGolem"] else f"{d['initiative']} / {d['critChance']}% ({d['critDamage']}%)",
-        inline=True,
-    )
+    embed.add_field(name="선공 / 치명타", value=f"{d['initiative']} / {d['critChance']}% ({d['critDamage']}%)", inline=True)
     embed.add_field(name="골드", value=f"{player['gold']} G", inline=True)
     embed.add_field(name="잔여 스탯", value=f"{player['statPoints']} pt", inline=True)
     rec = player["statsRecord"]
     embed.add_field(name="전적", value=f"처치 {rec['monstersDefeated']} · 던전 {rec['dungeonsCleared']}", inline=True)
     embed.add_field(name="착용 장비", value="\n".join(eq_lines), inline=False)
 
-    if d["isGolem"]:
-        embed.set_footer(text=f"패시브 [부동(不動)] 적용 중 · Lv.{CURRENT_LEVEL_CAP}/{MAX_LEVEL}")
-    else:
-        embed.set_footer(text=f"현재 상한 Lv.{CURRENT_LEVEL_CAP} (최대 Lv.{MAX_LEVEL})")
+    embed.set_footer(text=f"현재 상한 Lv.{CURRENT_LEVEL_CAP} (최대 Lv.{MAX_LEVEL})")
     return embed, None
 
 
@@ -165,16 +153,14 @@ def build_rest_embed(before_hp: int, before_stm: int, max_hp: int, max_stm: int)
 
 def build_stats_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
     d = compute_derived_stats(player)
-    is_golem = player["classId"] == HIDDEN_CLASS["id"]
-    avail = [k for k in STAT_KEYS if not (is_golem and k in ("physAtk", "magAtk"))]
+    avail = list(STAT_KEYS)
 
     lines = []
     for k in STAT_KEYS:
-        locked = is_golem and k in ("physAtk", "magAtk")
-        base = 0 if locked else player["baseStats"][k]
-        total = 0 if locked else d["totalStats"][k]
+        base = player["baseStats"][k]
+        total = d["totalStats"][k]
         diff = total - base
-        detail = " (부동: 0 고정)" if locked else f" (기본 {base}{f' {diff:+d}' if diff != 0 else ''})"
+        detail = f" (기본 {base}{f' {diff:+d}' if diff != 0 else ''})"
         lines.append(f"**{STAT_META[k]['label']}**: `{total}`{detail} — {STAT_META[k]['desc']}")
 
     embed = discord.Embed(
@@ -183,11 +169,10 @@ def build_stats_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
         description="\n".join(lines),
     )
     embed.add_field(name="최대 체력 / 기력", value=f"{d['maxHp']} / {d['maxStm']}", inline=True)
-    embed.add_field(name="물공 / 마공", value="0 / 0 (고정)" if is_golem else f"{d['physPower']} / {d['magPower']}", inline=True)
-    crit_txt = "면역" if is_golem else f"{d['critChance']}% ({d['critDamage']}%)"
+    embed.add_field(name="물공 / 마공", value=f"{d['physPower']} / {d['magPower']}", inline=True)
     embed.add_field(
         name="피해감소 / 치명타",
-        value=f"{d['damageReductionPct']}% / {crit_txt}",
+        value=f"{d['damageReductionPct']}% / {d['critChance']}% ({d['critDamage']}%)",
         inline=True,
     )
 
@@ -401,7 +386,7 @@ def build_classes_view(player: dict[str, Any], preview_class_id: str | None = No
 
 def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
     cls = get_class_meta(player["classId"])
-    embed = discord.Embed(color=COLORS["hidden"] if player["classId"] == HIDDEN_CLASS["id"] else COLORS["primary"], title=f"{get_display_class_name(player)} — 전직 (Lv.{player['level']})")
+    embed = discord.Embed(color=COLORS["primary"], title=f"{get_display_class_name(player)} — 전직 (Lv.{player['level']})")
     view = _new_view()
 
     if player["classId"] == STARTER_CLASS["id"]:
@@ -423,7 +408,13 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
                     row=0,
                 )
             )
-    elif player["classId"] != HIDDEN_CLASS["id"] and cls.get("advancements"):
+    elif player["classId"] == "mimic":
+        embed.add_field(
+            name=cls["name"],
+            value=f"{cls['description']}\n고정 스킬: **[흉내]**",
+            inline=False,
+        )
+    elif cls.get("advancements"):
         adv = cls["advancements"]
         t2_chosen = player.get("advancementTier2")
         t3_chosen = player.get("advancementTier3")
@@ -463,9 +454,6 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
                         )
                     )
                 row += 1
-    elif player["classId"] == HIDDEN_CLASS["id"]:
-        embed.add_field(name=HIDDEN_CLASS["name"], value=HIDDEN_CLASS["description"], inline=False)
-        embed.add_field(name=f"패시브 · {HIDDEN_CLASS['passiveName']}", value=HIDDEN_CLASS["passiveSummary"], inline=False)
 
     return embed, view
 
@@ -514,8 +502,7 @@ def _add_skill_buttons(
         cd = ally["cooldowns"].get(sk["id"], 0)
         is_tbd = sk.get("kind") == "tbd" or sk.get("disabled")
         disabled = is_tbd or cd > 0 or ally["stm"] < sk.get("stmCost", 0)
-        stored_tag = f"[{ally['storedOffenseDamage']}]" if sk.get("kind") == "golem_offense" and ally.get("storedOffenseDamage", 0) > 0 else ""
-        label = sk["name"] if is_tbd else f"{sk['name']}{stored_tag} ({sk.get('stmCost', 0)}{f'·{cd}T' if cd > 0 else ''})"
+        label = sk["name"] if is_tbd else f"{sk['name']} ({sk.get('stmCost', 0)}{f'·{cd}T' if cd > 0 else ''})"
         view.add_item(
             discord.ui.Button(
                 custom_id=f"{custom_prefix}skill_{sk['id']}",
@@ -588,10 +575,12 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
             "방어" if a.get("guardTurns", 0) > 0 else None,
             "도발" if a.get("tauntTurns", 0) > 0 else None,
             "스턴" if a.get("stunTurns", 0) > 0 else None,
+            f"화상{a['burnTurns']}T" if a.get("burnTurns", 0) > 0 else None,
+            f"빙결{a['freezeTurns']}T" if a.get("freezeTurns", 0) > 0 else None,
+            f"마비{a['paralyzeTurns']}T" if a.get("paralyzeTurns", 0) > 0 else None,
             f"버프{a['buffTurns']}T" if a.get("buffTurns", 0) > 0 else None,
             "카운터" if a.get("reflectTurns", 0) > 0 else None,
             f"피감{a['dmgReducePct']}%" if a.get("dmgReduceTurns", 0) > 0 else None,
-            f"저장:{a['storedOffenseDamage']}" if a.get("storedOffenseDamage", 0) > 0 else None,
         ]
         tag_str = " · ".join(t for t in tags if t)
         ready = (
@@ -610,6 +599,9 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
     for e in session["enemies"]:
         etags = [
             "스턴" if e.get("stunTurns", 0) > 0 else None,
+            f"화상{e['burnTurns']}T" if e.get("burnTurns", 0) > 0 else None,
+            f"빙결{e['freezeTurns']}T" if e.get("freezeTurns", 0) > 0 else None,
+            f"마비{e['paralyzeTurns']}T" if e.get("paralyzeTurns", 0) > 0 else None,
             f"방깎-{e['defDownPct']}%" if e.get("defDownTurns", 0) > 0 else None,
             f"공깎-{e['atkDownPct']}%" if e.get("atkDownTurns", 0) > 0 else None,
             f"중독{e['poisonTurns']}T" if e.get("poisonTurns", 0) > 0 else None,
@@ -679,7 +671,7 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
     r = result["rewards"]
     title = f"{get_dungeon_by_id(r['dungeonId'])['name']} 클리어!" if r.get("dungeonId") else "전투 승리!"
     embed = discord.Embed(
-        color=COLORS["hidden"] if r.get("unlockedHidden") else COLORS["success"],
+        color=COLORS["success"],
         title=title,
         description="```\n" + "\n".join(result["logs"][-6:]) + "\n```",
     )
@@ -689,15 +681,8 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
     embed.add_field(name="현재 레벨", value=f"Lv.{player['level']}{lv_extra}", inline=True)
     if r.get("dropNames"):
         embed.add_field(name="전리품 드롭", value=", ".join(r["dropNames"]), inline=False)
-    if r.get("unlockedHidden"):
-        embed.add_field(
-            name="전 서버 유일 히든 직업 [골렘] 획득!",
-            value=(
-                "축하합니다! 모험가로 [잊혀진 골렘]을 쓰러뜨려 전 서버 유일 히든 직업 **[골렘]**을 획득했습니다.\n"
-                f"패시브 [부동(不動)] 적용 · 사라진 물/마공 스탯 **+{r['refundedStats']} pt**가 자유 분배 포인트로 환급되었습니다!"
-            ),
-            inline=False,
-        )
+    if r.get("promotedTo"):
+        embed.add_field(name="전직", value=f"Lv.30 무직 도달 — **{r['promotedTo']}**(으)로 전직했습니다!", inline=False)
     if r.get("dungeonId") and r.get("participantCount", 1) >= 2:
         embed.add_field(
             name="파티 보상 지급",
