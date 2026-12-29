@@ -1,0 +1,6 @@
+{
+  "name": "에테르 연대기 — 디스코드 RPG 봇",
+  "description": "6직업, 전직 트리, 히든 직업, 6종 스탯 공식, 초반 1~15레벨 몬스터 및 파티 던전을 테스트하고 실행 가능한 discord.js 봇 코드를 내보내는 워크스페이스",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
