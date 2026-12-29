@@ -46,7 +46,7 @@ STAT_KEYS = ["physAtk", "magAtk", "vit", "def", "agi", "stm"]
 STAT_META: dict[str, dict[str, str]] = {
     "physAtk": {"label": "물리 공격", "short": "물공", "desc": "물리 공격력 증가 (+2 / pt)"},
     "magAtk": {"label": "마법 공격", "short": "마공", "desc": "마법 공격력 증가 (+2 / pt)"},
-    "vit": {"label": "체력", "short": "체력", "desc": "최대 체력 증가 (+14 / pt, 골렘 +21)"},
+    "vit": {"label": "체력", "short": "체력", "desc": "최대 체력 증가 (+14 / pt)"},
     "def": {"label": "방어력", "short": "방어", "desc": "점진 감소형 피해감소 (DEF/(DEF+100))"},
     "agi": {"label": "민첩", "short": "민첩", "desc": "선공 결정 · 치명타 확률(+0.65%) · 치명타 피해(+1.1%)"},
     "stm": {"label": "기력", "short": "기력", "desc": "최대 기력 증가 (+6 / pt)"},
@@ -348,10 +348,7 @@ STARTER_CLASS: dict[str, Any] = {
     "role": "0차 기본 직업",
     "tier": 0,
     "primaryStats": ["physAtk", "vit"],
-    "description": (
-        "모든 여정의 시작점. Lv.5에 1차 직업(전사/궁수/마법사/사제)으로 전직할 수 있으며, "
-        "모험가 상태로 Lv.20 보스 [잊혀진 골렘]을 처치하면 전 서버 유일 히든 직업 [골렘]을 획득할 수 있습니다."
-    ),
+    "description": "모든 여정의 시작점. Lv.5에 1차 직업(전사/궁수/마법사/사제)으로 전직할 수 있습니다.",
     "color": 0x949BA4,
     "baseStats": {"physAtk": 9, "magAtk": 6, "vit": 10, "def": 8, "agi": 9, "stm": 9},
     "starterEquipmentIds": {"weapon": "w_wooden_club", "armor": "a_linen_tunic"},
@@ -619,8 +616,8 @@ CLASSES: list[dict[str, Any]] = [
                     "id": "war_t3_final",
                     "tier": 3,
                     "requiredLevel": 40,
-                    "name": "전사 3차 전직 (최종 · 미정)",
-                    "summary": "40레벨 최종 전직 슬롯. (현재 레벨 상한: Lv.25 / 최대 Lv.65)",
+                    "name": "전사 3차 전직",
+                    "summary": "Lv.40 개방 예정.",
                     "statBonus": {"physAtk": 15, "vit": 12, "def": 10, "agi": 12, "stm": 10},
                     "skills": [],
                 }
@@ -864,8 +861,8 @@ CLASSES: list[dict[str, Any]] = [
                     "id": "arc_t3_final",
                     "tier": 3,
                     "requiredLevel": 40,
-                    "name": "궁수 3차 전직 (최종 · 미정)",
-                    "summary": "40레벨 최종 전직 슬롯. (현재 레벨 상한: Lv.25 / 최대 Lv.65)",
+                    "name": "궁수 3차 전직",
+                    "summary": "Lv.40 개방 예정.",
                     "statBonus": {"physAtk": 14, "agi": 16, "vit": 8, "def": 8, "stm": 12},
                     "skills": [],
                 }
@@ -1105,8 +1102,8 @@ CLASSES: list[dict[str, Any]] = [
                     "id": "mag_t3_final",
                     "tier": 3,
                     "requiredLevel": 40,
-                    "name": "마법사 3차 전직 (최종 · 미정)",
-                    "summary": "40레벨 최종 전직 슬롯. (현재 레벨 상한: Lv.25 / 최대 Lv.65)",
+                    "name": "마법사 3차 전직",
+                    "summary": "Lv.40 개방 예정.",
                     "statBonus": {"magAtk": 16, "stm": 16, "vit": 6, "def": 6, "agi": 10},
                     "skills": [],
                 }
@@ -1282,13 +1279,13 @@ CLASSES: list[dict[str, Any]] = [
                     "tier": 2,
                     "requiredLevel": 20,
                     "name": "고행자",
-                    "summary": "[매우 약함 · 하드모드] 스스로를 깎아내리는 고행의 길. 능력치가 크게 낮습니다.",
+                    "summary": "스스로를 깎아내리는 고행의 길.",
                     "statBonus": {"physAtk": -3, "magAtk": -3, "vit": -5, "def": -5, "agi": -2},
                     "skills": [
                         {
                             "id": "sk_pri_t2_whip",
                             "name": "자책",
-                            "description": "본인 HP 5% 소모 후 70% 피해. (매우 약함)",
+                            "description": "본인 HP 5% 소모 후 70% 피해.",
                             "stmCost": 14,
                             "cooldown": 0,
                             "kind": "attack",
@@ -1303,7 +1300,7 @@ CLASSES: list[dict[str, Any]] = [
                         {
                             "id": "sk_pri_t2_flagellate",
                             "name": "고행의 매",
-                            "description": "본인 HP 10% 소모 후 80% 피해. (매우 약함)",
+                            "description": "본인 HP 10% 소모 후 80% 피해.",
                             "stmCost": 22,
                             "cooldown": 1,
                             "kind": "attack",
@@ -1318,7 +1315,7 @@ CLASSES: list[dict[str, Any]] = [
                         {
                             "id": "sk_pri_t2_endure",
                             "name": "인내",
-                            "description": "최대 체력 8% 회복 + 보호막 5%. (매우 약함)",
+                            "description": "최대 체력 8% 회복 + 보호막 5%.",
                             "stmCost": 20,
                             "cooldown": 3,
                             "kind": "heal_pct",
@@ -1335,8 +1332,8 @@ CLASSES: list[dict[str, Any]] = [
                     "id": "pri_t3_final",
                     "tier": 3,
                     "requiredLevel": 40,
-                    "name": "사제 3차 전직 (최종 · 미정)",
-                    "summary": "40레벨 최종 전직 슬롯. (현재 레벨 상한: Lv.25 / 최대 Lv.65)",
+                    "name": "사제 3차 전직",
+                    "summary": "Lv.40 개방 예정.",
                     "statBonus": {"magAtk": 14, "stm": 16, "vit": 12, "def": 12},
                     "skills": [],
                 }
@@ -1529,7 +1526,7 @@ MONSTERS: list[dict[str, Any]] = [
         "id": "faded_ancient_golem",
         "name": "잊혀진 골렘",
         "level": 20,
-        "levelRange": "Lv.20 (히든 보스)",
+        "levelRange": "Lv.20 (보스)",
         "isBoss": True,
         "isHiddenBoss": True,
         "region": "잊혀진 석조 유적",
@@ -1591,7 +1588,7 @@ DUNGEONS: list[dict[str, Any]] = [
         "levelRange": "Lv.10~15",
         "minLevel": 10,
         "maxPartySize": 4,
-        "description": "전사 기사의 도발과 사제의 치유가 빛을 발하는 보스 던전. 마지막 방에 오크 족장이 기다린다.",
+        "description": "오크 요새 깊은 곳에서 오크 족장이 기다리는 보스 던전.",
         "stages": [["kobold", "orc"], ["orc", "orc"], ["orc_chieftain"]],
         "clearGoldBonus": 550,
         "clearExpBonus": 720,
@@ -1608,41 +1605,46 @@ PARTY_BOT_NAMES: dict[str, str] = {
 }
 
 
+_EQUIP_BY_ID: dict[str, dict[str, Any]] = {i["id"]: i for i in EQUIPMENT}
+_CONSUMABLE_BY_ID: dict[str, dict[str, Any]] = {i["id"]: i for i in CONSUMABLES}
+_MONSTER_BY_ID: dict[str, dict[str, Any]] = {m["id"]: m for m in MONSTERS}
+_DUNGEON_BY_ID: dict[str, dict[str, Any]] = {d["id"]: d for d in DUNGEONS}
+_CLASS_BY_ID: dict[str, dict[str, Any]] = {
+    STARTER_CLASS["id"]: STARTER_CLASS,
+    HIDDEN_CLASS["id"]: HIDDEN_CLASS,
+    **{c["id"]: c for c in CLASSES},
+}
+_ADV_NODE_BY_KEY: dict[tuple[str, str, str], dict[str, Any]] = {
+    (c["id"], tier_key, n["id"]): n
+    for c in CLASSES
+    for tier_key, nodes in (c.get("advancements") or {}).items()
+    for n in nodes
+}
+
+
 def get_equipment_by_id(item_id: str | None) -> dict[str, Any] | None:
-    if not item_id:
-        return None
-    return next((i for i in EQUIPMENT if i["id"] == item_id), None)
+    return _EQUIP_BY_ID.get(item_id) if item_id else None
 
 
 def get_consumable_by_id(item_id: str | None) -> dict[str, Any] | None:
-    if not item_id:
-        return None
-    return next((i for i in CONSUMABLES if i["id"] == item_id), None)
+    return _CONSUMABLE_BY_ID.get(item_id) if item_id else None
 
 
 def get_monster_by_id(monster_id: str | None) -> dict[str, Any] | None:
-    if not monster_id:
-        return None
-    return next((m for m in MONSTERS if m["id"] == monster_id), None)
+    return _MONSTER_BY_ID.get(monster_id) if monster_id else None
 
 
 def get_dungeon_by_id(dungeon_id: str | None) -> dict[str, Any] | None:
-    if not dungeon_id:
-        return None
-    return next((d for d in DUNGEONS if d["id"] == dungeon_id), None)
+    return _DUNGEON_BY_ID.get(dungeon_id) if dungeon_id else None
 
 
 def get_class_meta(class_id: str | None) -> dict[str, Any]:
-    if class_id == STARTER_CLASS["id"]:
+    if not class_id:
         return STARTER_CLASS
-    if class_id == HIDDEN_CLASS["id"]:
-        return HIDDEN_CLASS
-    return next((c for c in CLASSES if c["id"] == class_id), STARTER_CLASS)
+    return _CLASS_BY_ID.get(class_id, STARTER_CLASS)
 
 
 def find_advancement_node(class_id: str, tier_key: str, node_id: str | None) -> dict[str, Any] | None:
     if not node_id:
         return None
-    cls = get_class_meta(class_id)
-    nodes = (cls.get("advancements") or {}).get(tier_key, [])
-    return next((n for n in nodes if n["id"] == node_id), None)
+    return _ADV_NODE_BY_KEY.get((class_id, tier_key, node_id))

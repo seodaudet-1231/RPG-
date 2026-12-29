@@ -460,7 +460,7 @@ class FantasyRpgBot(discord.Client):
 
         if action == "advance_t1":
             if player["classId"] != STARTER_CLASS["id"]:
-                await interaction.response.send_message("이미 1차 전직을 마쳤거나 히든 직업 상태입니다.", ephemeral=True)
+                await interaction.response.send_message("이미 1차 전직을 완료했습니다.", ephemeral=True)
                 return
             req_lv = ADVANCEMENT_LEVELS["tier1"]
             if player["level"] < req_lv:
@@ -703,21 +703,14 @@ class FantasyRpgBot(discord.Client):
                 embed, view = build_skills_view(p)
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
-        @self.tree.command(name="전직", description="1차(Lv.5)·2차(Lv.20)·3차(Lv.40) 전직 및 히든 현황 (현재 상한 Lv.25 / 최대 Lv.65)")
+        @self.tree.command(name="전직", description="1차(Lv.5) · 2차(Lv.20) 전직")
         async def cmd_advance(interaction: discord.Interaction) -> None:
             p = await self._require_player(interaction)
             if p:
                 embed, view = build_advancement_view(p)
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
-        @self.tree.command(name="히든", description="전 서버 유일 히든 직업 [골렘] 현황")
-        async def cmd_hidden(interaction: discord.Interaction) -> None:
-            p = await self._require_player(interaction)
-            if p:
-                embed, view = build_advancement_view(p)
-                await interaction.response.send_message(**_send_kwargs(embed, view))
-
-        @self.tree.command(name="사냥", description="Lv.1~20 몬스터 사냥 (히든 보스 잊혀진 골렘 포함)")
+        @self.tree.command(name="사냥", description="Lv.1~20 몬스터 사냥")
         @app_commands.choices(
             몬스터=[app_commands.Choice(name=f"{m['name']} ({m['levelRange']})", value=m["id"]) for m in MONSTERS]
         )

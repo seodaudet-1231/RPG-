@@ -59,20 +59,21 @@ def load_data() -> None:
             _global = {"hiddenOwners": {}}
 
 
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    _ensure_dir()
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(path)
+
+
 def save_players() -> None:
     with _lock:
-        _ensure_dir()
-        tmp = PLAYERS_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(_accounts, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(PLAYERS_FILE)
+        _atomic_write_json(PLAYERS_FILE, _accounts)
 
 
 def save_global() -> None:
     with _lock:
-        _ensure_dir()
-        tmp = GLOBAL_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(_global, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(GLOBAL_FILE)
+        _atomic_write_json(GLOBAL_FILE, _global)
 
 
 def get_account(user_id: str | int) -> dict[str, Any] | None:

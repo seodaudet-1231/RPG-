@@ -25,7 +25,6 @@ from .game_data import (
     COLORS,
     CONSUMABLES,
     CURRENT_LEVEL_CAP,
-    DEFENSE_CURVE_CONSTANT,
     DUNGEONS,
     EQUIPMENT,
     HIDDEN_CLASS,
@@ -40,7 +39,6 @@ from .game_data import (
     get_dungeon_by_id,
     get_equipment_by_id,
 )
-from .storage import get_hidden_owner
 
 
 def _cid(owner_id: str | int, action: str, param: str = "") -> str:
@@ -141,9 +139,9 @@ def build_status_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
     embed.add_field(name="착용 장비", value="\n".join(eq_lines), inline=False)
 
     if d["isGolem"]:
-        embed.set_footer(text=f"패시브 [부동(不動)]: 상태이상·치명타 면역 · 체력/방어 +50% · 물/마공 0 고정 · 상한 Lv.{CURRENT_LEVEL_CAP}/{MAX_LEVEL}")
+        embed.set_footer(text=f"패시브 [부동(不動)] 적용 중 · Lv.{CURRENT_LEVEL_CAP}/{MAX_LEVEL}")
     else:
-        embed.set_footer(text=f"방어력 공식: DEF/(DEF+{DEFENSE_CURVE_CONSTANT}) · 현재 상한 Lv.{CURRENT_LEVEL_CAP} (최대 Lv.{MAX_LEVEL})")
+        embed.set_footer(text=f"현재 상한 Lv.{CURRENT_LEVEL_CAP} (최대 Lv.{MAX_LEVEL})")
     return embed, None
 
 
@@ -164,7 +162,7 @@ def build_stats_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
     embed = discord.Embed(
         color=COLORS["primary"],
         title=f"스탯 분배 — 잔여 {player['statPoints']} pt",
-        description="\n".join(lines) + f"\n\n방어력 감소 곡선 (`DEF/(DEF+{DEFENSE_CURVE_CONSTANT})`): 50→33.3% · 100→50.0% · 200→66.7% · 400→80.0%",
+        description="\n".join(lines),
     )
     embed.add_field(name="최대 체력 / 기력", value=f"{d['maxHp']} / {d['maxStm']}", inline=True)
     embed.add_field(name="물공 / 마공", value="0 / 0 (고정)" if is_golem else f"{d['physPower']} / {d['magPower']}", inline=True)
@@ -336,33 +334,29 @@ def build_classes_view(player: dict[str, Any], preview_class_id: str | None = No
     target_id = preview_class_id or player["classId"]
     meta = get_class_meta(target_id)
     bs = meta["baseStats"]
-    skill_txt = "\n".join(f"• **{s['name']}** — {s['description']}" for s in meta["skills"])
+    is_current = target_id == player["classId"]
 
     embed = discord.Embed(
         color=meta.get("color", COLORS["primary"]),
-        title=f"{meta['name']} ({meta['role']}){' — 현재 직업' if target_id == player['classId'] else ''}",
+        title=f"{meta['name']} ({meta['role']}){' — 현재 직업' if is_current else ''}",
         description=(
             f"{meta['description']}\n\n"
             f"기본 스탯: 물공 {bs['physAtk']} · 마공 {bs['magAtk']} · 체력 {bs['vit']} · 방어 {bs['def']} · 민첩 {bs['agi']} · 기력 {bs['stm']}"
         ),
     )
-    if meta.get("passiveName"):
+    if is_current and meta.get("passiveName"):
         embed.add_field(name=f"패시브 · {meta['passiveName']}", value=meta["passiveSummary"], inline=False)
-    embed.add_field(name=f"기본 스킬 ({len(meta['skills'])}개)", value=skill_txt, inline=False)
 
     adv = meta.get("advancements")
     if adv and adv.get("tier2"):
-        tree_lines = []
-        for n2 in adv["tier2"]:
-            sk_names = " · ".join(s["name"] for s in n2.get("skills", []))
-            tree_lines.append(f"• **{n2['name']}** — {n2['summary']}" + (f"\n  └ 스킬(3): {sk_names}" if sk_names else ""))
-        embed.add_field(name="2차 전직 트리 (Lv.20 · 각 3스킬)", value="\n".join(tree_lines), inline=False)
+        tree_lines = [f"• **{n2['name']}** — {n2['summary']}" for n2 in adv["tier2"]]
+        embed.add_field(name="2차 전직 (Lv.20)", value="\n".join(tree_lines), inline=False)
 
     opts = [
         discord.SelectOption(
             label=f"{STARTER_CLASS['name']} ({STARTER_CLASS['role']})",
             value=STARTER_CLASS["id"],
-            description="휘두르기 · 응급 처치 (히든 골렘 조건)",
+            description="0차 기본 직업",
             default=(target_id == STARTER_CLASS["id"]),
         )
     ]
@@ -371,38 +365,26 @@ def build_classes_view(player: dict[str, Any], preview_class_id: str | None = No
             discord.SelectOption(
                 label=f"{c['name']} ({c['role']})",
                 value=c["id"],
-                description=c["description"][:90],
+                description=c["role"][:90],
                 default=(target_id == c["id"]),
             )
         )
 
-    embed.set_footer(text=f"0차 모험가 → Lv.{ADVANCEMENT_LEVELS['tier1']} /전직으로 1차 전직 → Lv.{ADVANCEMENT_LEVELS['tier2']}에 2차 전직 (상한 Lv.{CURRENT_LEVEL_CAP}/{MAX_LEVEL})")
+    embed.set_footer(text=f"1차 전직 Lv.{ADVANCEMENT_LEVELS['tier1']} · 2차 전직 Lv.{ADVANCEMENT_LEVELS['tier2']}")
     view = _new_view()
-    view.add_item(discord.ui.Select(custom_id=_cid(player["userId"], "preview_class"), placeholder="직업과 진화 트리 둘러보기", options=opts, row=0))
+    view.add_item(discord.ui.Select(custom_id=_cid(player["userId"], "preview_class"), placeholder="직업 둘러보기", options=opts, row=0))
     return embed, view
 
 
 def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
     cls = get_class_meta(player["classId"])
-    golem_owner = get_hidden_owner("golem")
-    embed = discord.Embed(color=COLORS["hidden"], title=f"{get_display_class_name(player)} — 전직 & 히든 직업 현황 (Lv.{player['level']})")
+    embed = discord.Embed(color=COLORS["hidden"] if player["classId"] == HIDDEN_CLASS["id"] else COLORS["primary"], title=f"{get_display_class_name(player)} — 전직 (Lv.{player['level']})")
     view = _new_view()
 
     if player["classId"] == STARTER_CLASS["id"]:
         req_t1 = ADVANCEMENT_LEVELS["tier1"]
         unlocked_t1 = player["level"] >= req_t1
-        t1_lines = []
-        for c in CLASSES:
-            sk_names = " · ".join(s["name"] for s in c["skills"])
-            t1_lines.append(f"• **{c['name']}** ({c['role']})\n  └ 스킬(3): {sk_names}")
-        embed.add_field(
-            name="현재: 0차 기본 직업 [모험가]",
-            value=(
-                f"Lv.{req_t1} 달성 시 아래 4대 1차 직업 중 하나로 전직할 수 있습니다.\n"
-                "모험가 상태로 Lv.20 [잊혀진 골렘]을 처치하면 전 서버 유일 히든 직업 [골렘]에 도전할 수 있습니다."
-            ),
-            inline=False,
-        )
+        t1_lines = [f"• **{c['name']}** — {c['role']}" for c in CLASSES]
         embed.add_field(
             name=f"1차 전직 (요구 Lv.{req_t1} · {'가능' if unlocked_t1 else '미달'})",
             value="\n".join(t1_lines)[:1024],
@@ -424,13 +406,6 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
         t3_chosen = player.get("advancementTier3")
         row = 0
 
-        cur_sk = " · ".join(s["name"] for s in cls["skills"])
-        embed.add_field(
-            name=f"현재 1차 직업 · {cls['name']} ({cls['role']})",
-            value=f"기본 스킬(3): {cur_sk}" + (" *(2차 전직 시 2차 전용 3스킬로 교체됨)*" if not t2_chosen else " *(2차 전용 3스킬 적용 중)*"),
-            inline=False,
-        )
-
         for tier_num, key, req_lv, chosen_id in (
             (2, "tier2", ADVANCEMENT_LEVELS["tier2"], t2_chosen),
             (3, "tier3", ADVANCEMENT_LEVELS["tier3"], t3_chosen),
@@ -440,13 +415,11 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
             lines = []
             for n in nodes:
                 is_cur = chosen_id == n["id"]
-                tag = " [적용됨]" if is_cur else ""
+                tag = " [선택됨]" if is_cur else ""
                 bonus_txt = " · ".join(f"{STAT_META[k]['short']}{v:+d}" for k, v in (n.get("statBonus") or {}).items() if v)
-                sk_names = " · ".join(s["name"] for s in n.get("skills", []))
                 lines.append(
-                    f"{'▶ ' if is_cur else '• '}**{n['name']}**{tag}\n  └ {n['summary']}"
-                    + (f"\n  └ 스킬(3): {sk_names}" if sk_names else "")
-                    + (f"\n  └ 스탯: {bonus_txt}" if bonus_txt else "")
+                    f"{'▶ ' if is_cur else '• '}**{n['name']}**{tag} — {n['summary']}"
+                    + (f"\n  └ 스탯: {bonus_txt}" if bonus_txt and tier_num == 2 else "")
                 )
 
             embed.add_field(
@@ -455,7 +428,7 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
                 inline=False,
             )
 
-            can_pick = unlocked and not chosen_id
+            can_pick = unlocked and not chosen_id and tier_num == 2
             if can_pick and nodes and row < 5:
                 for n in nodes[:5]:
                     view.add_item(
@@ -467,17 +440,8 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
                         )
                     )
                 row += 1
-
-    embed.add_field(
-        name=f"전 서버 유일 히든 직업 · {HIDDEN_CLASS['name']}",
-        value=(
-            f"현재 소유자: **{golem_owner['name']}** (전 서버 1명 선점 완료)"
-            if golem_owner
-            else f"미획득 — 조건: {HIDDEN_CLASS['unlockConditionLabel']}"
-        ),
-        inline=False,
-    )
-    if player["classId"] == HIDDEN_CLASS["id"]:
+    elif player["classId"] == HIDDEN_CLASS["id"]:
+        embed.add_field(name=HIDDEN_CLASS["name"], value=HIDDEN_CLASS["description"], inline=False)
         embed.add_field(name=f"패시브 · {HIDDEN_CLASS['passiveName']}", value=HIDDEN_CLASS["passiveSummary"], inline=False)
 
     return embed, view
@@ -653,7 +617,7 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
     embed.set_footer(
         text="전원 행동 선택 시 턴 자동 진행 · 파티장 강제 진행 가능"
         if is_multi
-        else "방어 시 피해 -40% & 기력 +12 · 만월일섬/방패 돌파는 무조건 선공"
+        else "방어: 피해 -40% · 기력 +12"
     )
 
     view = _new_view()
@@ -782,10 +746,11 @@ def build_dungeon_lobby_view(room: dict[str, Any]) -> tuple[discord.Embed, disco
 
 
 def build_leaderboard_view(all_players: list[dict[str, Any]]) -> tuple[discord.Embed, discord.ui.View | None]:
-    ranked = sorted(all_players, key=lambda p: (p["level"], compute_derived_stats(p)["combatPower"]), reverse=True)[:10]
+    scored = [(p, compute_derived_stats(p)["combatPower"]) for p in all_players]
+    scored.sort(key=lambda item: (item[0]["level"], item[1]), reverse=True)
     desc = "\n".join(
-        f"`{i + 1:02d}.` **{p['name']}** — Lv.{p['level']} {get_display_class_name(p)} · 전투력 {compute_derived_stats(p)['combatPower']} · 처치 {p['statsRecord']['monstersDefeated']}"
-        for i, p in enumerate(ranked)
+        f"`{i + 1:02d}.` **{p['name']}** — Lv.{p['level']} {get_display_class_name(p)} · 전투력 {cp} · 처치 {p['statsRecord']['monstersDefeated']}"
+        for i, (p, cp) in enumerate(scored[:10])
     ) or "아직 등록된 모험가가 없습니다."
     return discord.Embed(color=COLORS["primary"], title="서버 모험가 랭킹 (상위 10명)", description=desc), None
 
@@ -794,6 +759,6 @@ def build_help_embed() -> discord.Embed:
     embed = discord.Embed(color=COLORS["primary"], title="FANTASY — 명령어 안내")
     embed.add_field(name="계정 · 기본", value="`/시작` 모험가 생성 (슬롯 1~2)\n`/슬롯` 캐릭터 슬롯 전환\n`/상태` · `/휴식` · `/출석`", inline=True)
     embed.add_field(name="성장 · 장비", value="`/스탯` 6종 스탯 분배\n`/장비` 장착·판매·물약\n`/상점` 장비·물약 구매", inline=True)
-    embed.add_field(name="직업 · 전투", value="`/직업` · `/스킬` · `/전직` · `/히든`\n`/사냥` (Lv.1~20 몬스터)\n`/던전` (최대 4인) · `/랭킹`", inline=False)
-    embed.set_footer(text=f"계정당 2슬롯 · 4대 기본 직업 · 최대 Lv.{MAX_LEVEL} (현재 상한 Lv.{CURRENT_LEVEL_CAP}) · 히든 직업: 골렘")
+    embed.add_field(name="직업 · 전투", value="`/직업` · `/스킬` · `/전직`\n`/사냥` (Lv.1~20 몬스터)\n`/던전` (최대 4인) · `/랭킹`", inline=False)
+    embed.set_footer(text=f"계정당 2슬롯 · 4대 기본 직업 · 최대 Lv.{MAX_LEVEL} (현재 상한 Lv.{CURRENT_LEVEL_CAP})")
     return embed

@@ -32,6 +32,17 @@ _user_to_session: dict[str, str] = {}
 _party_rooms: dict[str, dict[str, Any]] = {}
 
 COMBAT_TIMEOUT_SEC = 10 * 60
+ROOM_TIMEOUT_SEC = 15 * 60
+
+
+def _prune_expired() -> None:
+    now = _now()
+    stale_sessions = [s for s in _active_sessions.values() if now - s["updatedAt"] > COMBAT_TIMEOUT_SEC]
+    for s in stale_sessions:
+        _unregister_session(s)
+    stale_rooms = [rid for rid, r in _party_rooms.items() if now - r.get("updatedAt", r.get("createdAt", now)) > ROOM_TIMEOUT_SEC]
+    for rid in stale_rooms:
+        _party_rooms.pop(rid, None)
 
 
 def _now() -> float:
@@ -78,6 +89,7 @@ def clear_active_combat(user_id: str | int) -> None:
 
 
 def create_solo_combat(player: dict[str, Any], monster_id: str) -> dict[str, Any] | None:
+    _prune_expired()
     monster = get_monster_by_id(monster_id)
     if not monster:
         return None
@@ -108,6 +120,7 @@ def create_solo_combat(player: dict[str, Any], monster_id: str) -> dict[str, Any
 
 
 def create_party_room(host_player: dict[str, Any], dungeon_id: str) -> dict[str, Any] | None:
+    _prune_expired()
     dungeon = get_dungeon_by_id(dungeon_id)
     if not dungeon:
         return None
