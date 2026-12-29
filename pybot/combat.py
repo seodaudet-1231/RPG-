@@ -1,4 +1,4 @@
-"""에테르 연대기 — 1~4인 실유저 파티 던전 & 1인 사냥 전투 엔진 (Python)."""
+"""FANTASY — 1~4인 실유저 파티 던전 & 1인 사냥 전투 엔진 (Python)."""
 
 from __future__ import annotations
 

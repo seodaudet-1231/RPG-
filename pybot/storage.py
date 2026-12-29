@@ -1,4 +1,4 @@
-"""에테르 연대기 — 계정당 2슬롯 + 전 서버 유일 히든 소유권 JSON 저장소."""
+"""FANTASY — 계정당 2슬롯 + 전 서버 유일 히든 소유권 JSON 저장소."""
 
 from __future__ import annotations
 

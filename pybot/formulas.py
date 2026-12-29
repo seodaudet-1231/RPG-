@@ -1,4 +1,4 @@
-"""에테르 연대기 — 스탯, 전투력, 데미지, 경험치 공식."""
+"""FANTASY — 스탯, 전투력, 데미지, 경험치 공식."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""에테르 연대기 — Discord Embed & UI View 빌더 (discord.py v2).
+"""FANTASY — Discord Embed & UI View 빌더 (discord.py v2).
 
 통합 허브 버튼 없음 — 각 명령어가 전용 임베드와 조작 버튼/드롭다운을 제공합니다.
 """
@@ -791,7 +791,7 @@ def build_leaderboard_view(all_players: list[dict[str, Any]]) -> tuple[discord.E
 
 
 def build_help_embed() -> discord.Embed:
-    embed = discord.Embed(color=COLORS["primary"], title="에테르 연대기 — 명령어 안내")
+    embed = discord.Embed(color=COLORS["primary"], title="FANTASY — 명령어 안내")
     embed.add_field(name="계정 · 기본", value="`/시작` 모험가 생성 (슬롯 1~2)\n`/슬롯` 캐릭터 슬롯 전환\n`/상태` · `/휴식` · `/출석`", inline=True)
     embed.add_field(name="성장 · 장비", value="`/스탯` 6종 스탯 분배\n`/장비` 장착·판매·물약\n`/상점` 장비·물약 구매", inline=True)
     embed.add_field(name="직업 · 전투", value="`/직업` · `/스킬` · `/전직` · `/히든`\n`/사냥` (Lv.1~20 몬스터)\n`/던전` (최대 4인) · `/랭킹`", inline=False)

@@ -1,4 +1,4 @@
-"""에테르 연대기 — discord.py v2 봇 본체 (슬래시 명령어 & 컴포넌트 라우팅)."""
+"""FANTASY — discord.py v2 봇 본체 (슬래시 명령어 & 컴포넌트 라우팅)."""
 
 from __future__ import annotations
 
@@ -105,7 +105,7 @@ def allocate_stat(player: dict[str, Any], key: str, amount: int) -> str | None:
     return None
 
 
-class AetherRpgBot(discord.Client):
+class FantasyRpgBot(discord.Client):
     def __init__(self) -> None:
         intents = discord.Intents.default()
         super().__init__(intents=intents)
@@ -125,7 +125,7 @@ class AetherRpgBot(discord.Client):
             print(f"[동기화] 글로벌 슬래시 명령어 {len(synced)}개 등록 완료.")
 
     async def on_ready(self) -> None:
-        print(f"{self.user} 온라인 — 에테르 연대기 Python RPG 봇")
+        print(f"{self.user} 온라인 — FANTASY Python RPG 봇")
 
     async def _require_player(self, interaction: discord.Interaction) -> dict[str, Any] | None:
         p = get_player(interaction.user.id)
@@ -591,7 +591,7 @@ class AetherRpgBot(discord.Client):
                 pass
 
     def _register_commands(self) -> None:
-        @self.tree.command(name="도움말", description="에테르 연대기 RPG 명령어 안내")
+        @self.tree.command(name="도움말", description="FANTASY RPG 명령어 안내")
         async def cmd_help(interaction: discord.Interaction) -> None:
             await interaction.response.send_message(embed=build_help_embed())
 

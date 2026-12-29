@@ -1,4 +1,4 @@
-"""에테르 연대기 — Python (discord.py v2) 디스코드 RPG 봇 진입점.
+"""FANTASY — Python (discord.py v2) 디스코드 RPG 봇 진입점.
 
 실행 방법:
   pip install -r requirements.txt
@@ -44,7 +44,7 @@ def main() -> int:
         return 1
 
     try:
-        from pybot.bot import AetherRpgBot
+        from pybot.bot import FantasyRpgBot
     except ImportError as err:
         print(
             f"[오류] 필수 패키지가 없습니다 ({err}). `pip install -r requirements.txt`를 실행해 주세요.",
@@ -52,7 +52,7 @@ def main() -> int:
         )
         return 1
 
-    bot = AetherRpgBot()
+    bot = FantasyRpgBot()
     bot.run(token)
     return 0
 
