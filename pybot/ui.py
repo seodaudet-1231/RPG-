@@ -362,7 +362,7 @@ def build_classes_view(player: dict[str, Any], preview_class_id: str | None = No
         discord.SelectOption(
             label=f"{STARTER_CLASS['name']} ({STARTER_CLASS['role']})",
             value=STARTER_CLASS["id"],
-            description="휘두르기 · 응급 처치 · 전력 찌르기 (히든 골렘 조건)",
+            description="휘두르기 · 응급 처치 (히든 골렘 조건)",
             default=(target_id == STARTER_CLASS["id"]),
         )
     ]
@@ -653,7 +653,7 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
     embed.set_footer(
         text="전원 행동 선택 시 턴 자동 진행 · 파티장 강제 진행 가능"
         if is_multi
-        else "방어 시 피해 -40% & 기력 +12 · 발도참/방패 돌파는 무조건 선공"
+        else "방어 시 피해 -40% & 기력 +12 · 만월일섬/방패 돌파는 무조건 선공"
     )
 
     view = _new_view()

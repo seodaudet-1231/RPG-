@@ -1,7 +1,7 @@
 """에테르 연대기 — 게임 데이터 (Python / discord.py).
 
 - 레벨 상한: 최대 65레벨 (현재 개방 상한: 25레벨)
-- 모든 직업(0차/1차/2차/히든) 스킬 정확히 3개씩!
+- 0차 모험가: 2스킬 / 1차·2차·히든 직업: 각 3스킬
 - 전직 구조:
   * 0차 (Lv.1 시작): 모험가
   * 1차 전직 (Lv.5): 전사 / 궁수 / 마법사 / 사제
@@ -341,7 +341,7 @@ CONSUMABLES: list[dict[str, Any]] = [
     },
 ]
 
-# 0차 기본 직업: 모험가 (Lv.1 시작, 3스킬)
+# 0차 기본 직업: 모험가 (Lv.1 시작, 2스킬)
 STARTER_CLASS: dict[str, Any] = {
     "id": "adventurer",
     "name": "모험가",
@@ -379,20 +379,6 @@ STARTER_CLASS: dict[str, Any] = {
             "kind": "heal_pct",
             "targetType": "self",
             "healMaxHpPct": 15,
-            "unlockLevel": 1,
-        },
-        {
-            "id": "sk_adv_thrust",
-            "name": "전력 찌르기",
-            "description": "힘을 모아 135% 물리 피해를 입힌다.",
-            "stmCost": 12,
-            "cooldown": 1,
-            "kind": "attack",
-            "damageType": "physical",
-            "targetType": "enemy",
-            "multiplier": 1.35,
-            "hits": 1,
-            "scalingStat": "physAtk",
             "unlockLevel": 1,
         },
     ],
@@ -464,13 +450,13 @@ CLASSES: list[dict[str, Any]] = [
                     "tier": 2,
                     "requiredLevel": 20,
                     "name": "낭인",
-                    "summary": "무협지 컨셉의 유랑 검객. 선공 발도와 내공 심법으로 적을 베어냅니다.",
+                    "summary": "무협지 컨셉의 유랑 검객. 흘려내기 반격과 선공 일섬으로 적을 베어냅니다.",
                     "statBonus": {"physAtk": 11, "agi": 11, "stm": 8, "vit": 2},
                     "skills": [
                         {
                             "id": "sk_war_t2_qi_slash",
-                            "name": "기공참",
-                            "description": "검기를 날려 185% 물리 피해 + 치명타 확률 +15%.",
+                            "name": "월참",
+                            "description": "달빛 같은 검기를 날려 185% 물리 피해 + 치명타 확률 +15%.",
                             "stmCost": 16,
                             "cooldown": 0,
                             "kind": "attack",
@@ -484,22 +470,19 @@ CLASSES: list[dict[str, Any]] = [
                         },
                         {
                             "id": "sk_war_t2_qi_mind",
-                            "name": "심법·청풍",
-                            "description": "2턴간 회피율 +15%, 치확 +20%, 데미지 +20% + 즉시 기력 +15.",
-                            "stmCost": 12,
-                            "cooldown": 3,
-                            "kind": "buff",
+                            "name": "흘려내기",
+                            "description": "1턴간 적의 공격 피해를 75% 흘려내고 125% 물리 피해로 반격한다.",
+                            "stmCost": 14,
+                            "cooldown": 2,
+                            "kind": "parry",
                             "targetType": "self",
-                            "buffTurns": 2,
-                            "dodgeBonusPct": 15,
-                            "critChanceBonus": 20,
-                            "damageBuffPct": 20,
-                            "restoreStm": 15,
+                            "parryReducePct": 75,
+                            "reflectPct": 125,
                             "unlockLevel": 20,
                         },
                         {
                             "id": "sk_war_t2_iaido",
-                            "name": "발도참",
+                            "name": "만월일섬",
                             "description": "무조건 선공 + 235% 물리 피해 + 치확 +25% + 방어무시 20%.",
                             "stmCost": 22,
                             "cooldown": 2,
@@ -708,12 +691,12 @@ CLASSES: list[dict[str, Any]] = [
                     "tier": 2,
                     "requiredLevel": 20,
                     "name": "건슬링어",
-                    "summary": "총 사용. 방어를 꿰뚫는 철갑탄과 리볼버 연사로 적을 벌집으로 만듭니다.",
+                    "summary": "총 사용. 방어를 꿰뚫는 관통탄과 난사로 적을 벌집으로 만듭니다.",
                     "statBonus": {"physAtk": 14, "agi": 8, "stm": 8},
                     "skills": [
                         {
                             "id": "sk_arc_t2_revolver",
-                            "name": "리볼버 속사",
+                            "name": "난사",
                             "description": "방어력 15% 무시 + 55% 물리 피해 4연타!",
                             "stmCost": 18,
                             "cooldown": 0,
@@ -728,7 +711,7 @@ CLASSES: list[dict[str, Any]] = [
                         },
                         {
                             "id": "sk_arc_t2_reload",
-                            "name": "전술 재장전",
+                            "name": "퀵 리로드",
                             "description": "2턴간 데미지 +20%, 치확 +20% + 즉시 기력 +15.",
                             "stmCost": 10,
                             "cooldown": 3,
@@ -742,7 +725,7 @@ CLASSES: list[dict[str, Any]] = [
                         },
                         {
                             "id": "sk_arc_t2_ap_bullet",
-                            "name": "철갑탄",
+                            "name": "관통탄",
                             "description": "방어력 40% 무시 + 260% 물리 피해.",
                             "stmCost": 24,
                             "cooldown": 2,
@@ -855,8 +838,8 @@ CLASSES: list[dict[str, Any]] = [
                         },
                         {
                             "id": "sk_arc_t2_cripple",
-                            "name": "신경독 화살",
-                            "description": "165% 물리 피해 + 2턴 공격력 -25% 디버프 + 2턴 중독.",
+                            "name": "마비독",
+                            "description": "165% 물리 피해 + 2턴 공격력 -25% 디버프 + 2턴 중독 + 20% 마비(스턴).",
                             "stmCost": 22,
                             "cooldown": 2,
                             "kind": "attack",
@@ -867,6 +850,8 @@ CLASSES: list[dict[str, Any]] = [
                             "atkDownPct": 25,
                             "poisonTurns": 2,
                             "poisonRatio": 0.6,
+                            "stunChance": 0.2,
+                            "stunTurns": 1,
                             "hits": 1,
                             "scalingStat": "physAtk",
                             "unlockLevel": 20,
@@ -1192,7 +1177,7 @@ CLASSES: list[dict[str, Any]] = [
                     "skills": [
                         {
                             "id": "sk_pri_t2_ray",
-                            "name": "신성 빛줄기",
+                            "name": "심판",
                             "description": "150% 마법 피해 + 가장 약한 아군 최대 체력 10% 회복.",
                             "stmCost": 14,
                             "cooldown": 0,

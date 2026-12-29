@@ -432,7 +432,7 @@ def _execute_skill(
         logs.append(f"{actor['name']} [{skill['name']}] 아군 전원 보호막 +{skill.get('shieldMaxHpPct', 15)}%")
         return
 
-    # 자가 버프 (폭풍도약, 연막 은신, 심법·청풍, 광란, 집중 조준, 마력 폭주, 마력 부여)
+    # 자가 버프 (폭풍도약, 퀵 리로드, 광란, 집중 조준, 마력 폭주, 마력 부여)
     if kind == "buff":
         _apply_buff_stats(actor, skill)
         extra_parts = []
@@ -787,7 +787,7 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
             unit["tauntTurns"] -= 1
         unit["dmgTakenThisTurn"] = 0
 
-    # 선공 우선권 (낭인 발도참, 기사 방패 돌파)
+    # 선공 우선권 (낭인 만월일섬, 기사 방패 돌파)
     priority_ids: set[str] = set()
     for a in allies:
         if a.get("isBot") or not a.get("userId") or a["hp"] <= 0:
