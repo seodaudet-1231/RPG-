@@ -82,10 +82,13 @@ def get_advancement_stat_bonus(player: dict[str, Any]) -> dict[str, int]:
 
 
 def get_unlocked_skills(player_or_class_id: dict[str, Any] | str, level: int = 1) -> list[dict[str, Any]]:
-    """현재 단계 직업(0차/1차/2차)의 고유 스킬을 반환."""
+    """현재 단계 직업(0차/1차/2차/히든)의 고유 스킬을 반환."""
+    hidden_ids = {"mimic", "gambler", "soul_cutter", "saint", "shaman", "clairvoyant"}
     if isinstance(player_or_class_id, dict):
         player = player_or_class_id
         cid = player["classId"]
+        if cid in hidden_ids:
+            return list(get_class_meta(cid)["skills"])[:3]
         nodes = get_active_advancement_nodes(player)
         # 가장 높은 전직 노드(예: 2차)에 전용 3스킬이 있으면 해당 3스킬로 교체
         for node in reversed(nodes):
@@ -276,6 +279,11 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
     bonus_cc += float(eng["critChance"])
     bonus_cd += float(eng["critDamage"])
 
+    # 히든 직업 패시브 스탯 보정 (주술사 등가교환: 최대 체력 -20%, 마공 +25%)
+    if player.get("classId") == "shaman":
+        hp_pct -= 20.0
+        mag_pct += 25.0
+
     # 대마도사 / 고행자 등 유리몸·약체 전직 페널티 안전 하한선
     eff_def = max(0, round(total["def"] * (1.0 + def_pct / 100.0)))
     max_hp = max(35, round((80 + total["vit"] * 14 + player["level"] * 10 + flat_hp) * (1.0 + hp_pct / 100.0)))
@@ -370,10 +378,12 @@ def _base_combatant_status() -> dict[str, Any]:
         "defDownPct": 0,
         "poisonTurns": 0,
         "poisonDmg": 0,
+        "poisonPct": 0.0,
         "burnTurns": 0,
         "freezeTurns": 0,
         "paralyzeTurns": 0,
         "nextAtkModPct": 0,
+        "critStreak": 0,
         "cooldowns": {},
     }
 
@@ -382,13 +392,21 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
     d = compute_derived_stats(player)
     cls_name = get_display_class_name(player)
     eng = d["engravingEffects"]
+    cid = player["classId"]
+    heal_bonus = float(eng["healBonusPct"]) + (40.0 if cid == "saint" else 0.0)
+    shield_bonus = 40.0 if cid == "saint" else 0.0
+    ignore_def_bonus = float(eng["ignoreDefBonusPct"]) + (25.0 if cid == "soul_cutter" else 0.0)
+    stm_leech_pct = 12.0 if cid == "soul_cutter" else 0.0
+    regen_pct = float(eng["regenPct"]) + (6.0 if cid == "saint" else 0.0)
+    status_proc_bonus = 0.20 if cid == "shaman" else 0.0
     unit = {
         "id": f"user_{player['userId']}",
         "userId": str(player["userId"]),
         "name": f"{player['name']} ({cls_name})",
         "isPlayer": True,
         "isBot": False,
-        "classId": player["classId"],
+        "classId": cid,
+        "advancementTier2": player.get("advancementTier2"),
         "gold": int(player.get("gold", 0)),
         "maxHp": d["maxHp"],
         "hp": d["maxHp"] if full_restore else min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"])))),
@@ -406,17 +424,22 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
         "freezeProcChance": float(eng["freezeProcChance"]),
         "paralyzeProcChance": float(eng["paralyzeProcChance"]),
         "poisonProcChance": float(eng["poisonProcChance"]),
+        "statusProcBonus": status_proc_bonus,
         "guardReflectPct": int(eng["guardReflectPct"]),
         "guardStmBonus": int(eng["guardStmBonus"]),
         "basicAtkBonusPct": float(eng["basicAtkBonusPct"]),
         "basicAtkStmBonus": int(eng["basicAtkStmBonus"]),
-        "healBonusPct": float(eng["healBonusPct"]),
+        "healBonusPct": heal_bonus,
+        "shieldBonusPct": shield_bonus,
         "lifestealBonusPct": float(eng["lifestealBonusPct"]),
-        "ignoreDefBonusPct": float(eng["ignoreDefBonusPct"]),
-        "regenPct": float(eng["regenPct"]),
+        "stmLeechPct": stm_leech_pct,
+        "ignoreDefBonusPct": ignore_def_bonus,
+        "regenPct": regen_pct,
         "firstTurnPriority": bool(eng["firstTurnPriority"]),
         "undying": bool(eng["undying"]),
         "undyingUsed": False,
+        "ignoreDodge": cid == "clairvoyant",
+        "highHpBonusPct": 40.0 if cid == "clairvoyant" else 0.0,
     }
     unit.update(_base_combatant_status())
     return unit
@@ -514,6 +537,7 @@ def resolve_damage(
     crit_extra_bonus_pct: float = 0,
     attacker_dmg_buff_pct: float = 0,
     multiplier: float = 1.0,
+    force_crit: bool = False,
 ) -> dict[str, Any]:
     if target_dodge_pct > 0 and random.random() * 100 < target_dodge_pct:
         return {"dodged": True, "damage": 0, "isCrit": False, "reductionPct": 0.0}
@@ -522,7 +546,7 @@ def resolve_damage(
     reduction = calc_damage_reduction(eff_def)
     variance = 0.92 + random.random() * 0.16
 
-    is_crit = random.random() * 100 < min(95.0, crit_chance + extra_crit_chance)
+    is_crit = True if force_crit else (random.random() * 100 < min(95.0, crit_chance + extra_crit_chance))
 
     atk_factor = max(0.25, 1.0 - attacker_atk_down_pct / 100.0)
     vuln_factor = 1.0 + target_vuln_pct / 100.0

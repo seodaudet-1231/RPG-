@@ -633,7 +633,16 @@ class FantasyRpgBot(discord.Client):
                 await interaction.response.send_message(f"요구 레벨(Lv.{item['levelReq']})이 부족합니다.", ephemeral=True)
                 return
             allowed = item.get("allowedClasses")
-            if allowed and player["classId"] not in allowed and not (player["classId"] in ("mimic", "gambler") and "adventurer" in allowed):
+            compat_map = {
+                "mimic": ("adventurer",),
+                "gambler": ("adventurer",),
+                "soul_cutter": ("adventurer", "warrior", "mage"),
+                "saint": ("adventurer", "priest"),
+                "shaman": ("adventurer", "mage"),
+                "clairvoyant": ("adventurer", "archer"),
+            }
+            compat = compat_map.get(player["classId"], ())
+            if allowed and player["classId"] not in allowed and not any(c in allowed for c in compat):
                 await interaction.response.send_message("현재 직업은 착용할 수 없는 장비입니다.", ephemeral=True)
                 return
             player["inventory"].remove(iid)
@@ -1040,7 +1049,7 @@ class FantasyRpgBot(discord.Client):
                 embed, view = build_advancement_view(p)
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
-        @self.tree.command(name="사냥", description="Lv.1~30 몬스터 사냥")
+        @self.tree.command(name="사냥", description="Lv.1~30 일반·보스 및 Lv.40 신성의 대리인 사냥")
         @app_commands.choices(
             몬스터=[app_commands.Choice(name=f"{m['name']} ({m['levelRange']})", value=m["id"]) for m in MONSTERS]
         )

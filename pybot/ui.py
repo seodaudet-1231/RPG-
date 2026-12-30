@@ -416,7 +416,7 @@ def build_shop_view(player: dict[str, Any], tab: str = "weapon") -> tuple[discor
     desc = (
         "\n".join(f"• **{c['name']}** ({c['price']} G) — {c['description']}" for c in items)
         if is_cons
-        else "\n".join(_shop_line(e) for e in items[:20])
+        else "\n".join(_shop_line(e) for e in items[:25])
     )
     embed = discord.Embed(color=COLORS["warning"], title=f"상점 — 보유 골드 {player['gold']} G", description=desc[:4000] or "판매 상품이 없습니다.")
     embed.set_footer(text="몬스터 고유 장비(보스 전리품)는 상점에서 판매하지 않습니다.")
@@ -555,6 +555,13 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
         embed.add_field(
             name=f"{cls['name']} (패시브: {cls['passiveName']})",
             value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*\n고유 스킬: **[코인 토스] · [골드 러시] · [ALL-IN]**",
+            inline=False,
+        )
+    elif player["classId"] in ("soul_cutter", "saint", "shaman", "clairvoyant"):
+        sk_names = " · ".join(f"[{s['name']}]" for s in cls["skills"])
+        embed.add_field(
+            name=f"{cls['name']} (패시브: {cls['passiveName']})",
+            value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*\n고유 스킬: **{sk_names}**",
             inline=False,
         )
     elif cls.get("advancements"):
@@ -826,7 +833,15 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
     if r.get("dropNames"):
         embed.add_field(name="전리품 드롭", value=", ".join(r["dropNames"]), inline=False)
     if r.get("promotedTo"):
-        reason = "모험가 상태로 정확히 777 피해 달성" if r["promotedTo"] == "도박사" else "Lv.30 무직 도달"
+        reason_map = {
+            "도박사": "모험가 상태로 정확히 777 피해 달성",
+            "소울 커터": "마력 부여 중 보스 처치",
+            "성자": "신성의 대리인 처치",
+            "주술사": "흑마법사 체력 5% 미만 보스 처치",
+            "천리안": "명사수 치명타 3연속 달성",
+            "흉내쟁이": "Lv.30 무직 도달",
+        }
+        reason = reason_map.get(r["promotedTo"], "특수 조건 달성")
         embed.add_field(name="전직", value=f"{reason} — **{r['promotedTo']}**(으)로 전직했습니다!", inline=False)
     if r.get("dungeonId") and r.get("participantCount", 1) >= 2:
         embed.add_field(
@@ -920,7 +935,7 @@ def build_help_embed() -> discord.Embed:
     embed = discord.Embed(color=COLORS["primary"], title="FANTASY — 명령어 안내")
     embed.add_field(name="계정 · 기본", value="`/시작` 모험가 생성 (슬롯 1~2)\n`/슬롯` 슬롯 전환·삭제\n`/상태` · `/휴식` · `/출석`", inline=True)
     embed.add_field(name="성장 · 장비", value="`/스탯` 분배·초기화 (Lv×500G)\n`/장비` 5부위 장착·세트·판매\n`/상점` 장비·물약 구매 · `/각인`", inline=True)
-    embed.add_field(name="직업 · 전투 · 유저", value="`/직업` · `/스킬` · `/전직`\n`/사냥` (Lv.1~30) · `/던전` (4인)\n`/대결` (PvP) · `/거래` (차이 10 미만) · `/랭킹`", inline=False)
+    embed.add_field(name="직업 · 전투 · 유저", value="`/직업` · `/스킬` · `/전직`\n`/사냥` (Lv.1~30 · 보스 Lv.40) · `/던전` (4인)\n`/대결` (PvP) · `/거래` (차이 10 미만) · `/랭킹`", inline=False)
     embed.set_footer(text=f"계정당 2슬롯 · 최대 Lv.{MAX_LEVEL} (현재 상한 Lv.{CURRENT_LEVEL_CAP}) · 각인 Lv.{ENGRAVING_LEVEL_STEP}마다 해금")
     return embed
 
