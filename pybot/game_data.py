@@ -202,6 +202,8 @@ EQUIPMENT_SETS: list[dict[str, Any]] = [
         "id": "apprentice_knight",
         "name": "견습 기사",
         "thresholds": {
+            1: {"flatHp": 20},
+            3: {"flatHp": 45, "defPct": 4.0},
             5: {"flatHp": 80, "defPct": 7.5},
         },
     },
@@ -209,6 +211,7 @@ EQUIPMENT_SETS: list[dict[str, Any]] = [
         "id": "azure_wind",
         "name": "푸른 바람",
         "thresholds": {
+            1: {"agi": 2},
             3: {"agi": 6, "critChance": 4.0},
             5: {"agi": 14, "critChance": 8.0, "critDamage": 20.0},
         },
@@ -217,6 +220,7 @@ EQUIPMENT_SETS: list[dict[str, Any]] = [
         "id": "crimson_steel",
         "name": "진홍 강철",
         "thresholds": {
+            1: {"flatHp": 35},
             3: {"flatHp": 100, "physPowerPct": 5.0},
             5: {"flatHp": 220, "physPowerPct": 10.0, "defPct": 10.0},
         },
@@ -225,6 +229,7 @@ EQUIPMENT_SETS: list[dict[str, Any]] = [
         "id": "astral_sage",
         "name": "성좌 마도",
         "thresholds": {
+            1: {"flatStm": 15},
             3: {"flatStm": 40, "magPowerPct": 6.0},
             5: {"flatStm": 80, "magPowerPct": 12.0, "flatHp": 140},
         },
@@ -233,6 +238,7 @@ EQUIPMENT_SETS: list[dict[str, Any]] = [
         "id": "iron_warden",
         "name": "강철 수호",
         "thresholds": {
+            1: {"flatHp": 60},
             3: {"flatHp": 160, "defPct": 8.0},
             5: {"flatHp": 320, "defPct": 15.0, "flatStm": 50},
         },
