@@ -18,6 +18,7 @@ from .formulas import (
 )
 from .game_data import (
     STARTER_CLASS,
+    get_class_meta,
     get_consumable_by_id,
     get_dungeon_by_id,
     get_equipment_by_id,
@@ -359,6 +360,37 @@ def _apply_buff_stats(unit: dict[str, Any], skill: dict[str, Any]) -> None:
     unit["vulnPct"] = max(unit.get("vulnPct", 0), skill.get("vulnPct", 0))
 
 
+def _apply_gambler_mods(actor: dict[str, Any], base_damage: int, *, consume_next: bool = True) -> tuple[int, str]:
+    """도박사 패시브(1%~777%) 및 코인 토스 다음 공격 보정 적용."""
+    dmg = max(1, int(base_damage))
+    tags: list[str] = []
+    mod_pct = int(actor.get("nextAtkModPct", 0))
+    if mod_pct != 0:
+        dmg = max(1, round(dmg * (1.0 + mod_pct / 100.0)))
+        tags.append(f"예고 {mod_pct:+d}%")
+        if consume_next:
+            actor["nextAtkModPct"] = 0
+    if actor.get("classId") == "gambler":
+        roll_pct = random.randint(1, 777)
+        dmg = max(1, round(dmg * (roll_pct / 100.0)))
+        tags.append(f"도박 ×{roll_pct}%")
+    return dmg, (f" [{' · '.join(tags)}]" if tags else "")
+
+
+def _check_gambler_unlock(actor: dict[str, Any], dealt_dmg: int, logs: list[str], *, is_pvp: bool = False) -> None:
+    if is_pvp or dealt_dmg != 777:
+        return
+    if actor.get("classId") == "adventurer" and not actor.get("isBot") and actor.get("userId"):
+        actor["classId"] = "gambler"
+        actor["unlockedGambler"] = True
+        actor["skills"] = list(get_class_meta("gambler")["skills"])
+        tp = get_player(actor["userId"])
+        if tp and tp.get("classId") == "adventurer":
+            tp["classId"] = "gambler"
+            set_player(tp)
+        logs.append(f"★ 기적의 777! {actor['name']}이(가) 히든 직업 [도박사](으)로 전직했습니다!")
+
+
 def _execute_skill(
     actor: dict[str, Any],
     skill: dict[str, Any],
@@ -366,6 +398,8 @@ def _execute_skill(
     enemies: list[dict[str, Any]],
     logs: list[str],
     preferred_target_id: str | None = None,
+    *,
+    is_pvp: bool = False,
 ) -> None:
     kind = skill.get("kind")
     if kind == "tbd" or skill.get("disabled"):
@@ -668,6 +702,141 @@ def _execute_skill(
         logs.append(f"{actor['name']} [{skill['name']}] 보호막+{sh} · {actor['dmgReduceTurns']}턴 피해감소 {actor['dmgReducePct']}% · 도발")
         return
 
+    # 도박사 전용 스킬 3종 (코인 토스 / 골드 러시 / ALL-IN)
+    if kind in ("gambler_cointoss", "gambler_goldrush", "gambler_allin"):
+        living_enemies = [e for e in enemies if e["hp"] > 0]
+        target = next((e for e in living_enemies if e["id"] == preferred_target_id), None) or (living_enemies[0] if living_enemies else None)
+        if not target:
+            return
+        atk_down = _get_atk_down_pct(actor)
+        target_def_down = target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0
+        target_dodge = target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0
+        target_vuln = target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0
+        extra_cc = actor["critChanceBonus"] if actor.get("buffTurns", 0) > 0 else 0
+        extra_cd = actor["critDmgBonus"] if actor.get("buffTurns", 0) > 0 else 0
+        dmg_buff = actor["damageBuffPct"] if actor.get("buffTurns", 0) > 0 else 0
+        ign_def = float(actor.get("ignoreDefBonusPct", 0.0))
+        raw_power = actor["physPower"]
+
+        if kind == "gambler_cointoss":
+            heads = random.random() < 0.5
+            mult = 1.5 if heads else 3.0
+            next_mod = 50 if heads else -25
+            res = resolve_damage(
+                raw_power=raw_power,
+                target_def=target["def"],
+                target_dodge_pct=target_dodge,
+                target_def_down_pct=target_def_down,
+                target_vuln_pct=target_vuln,
+                ignore_def_pct=ign_def,
+                attacker_atk_down_pct=atk_down,
+                crit_chance=actor["critChance"],
+                crit_damage=actor["critDamage"],
+                extra_crit_chance=extra_cc,
+                extra_crit_damage=extra_cd,
+                attacker_dmg_buff_pct=dmg_buff,
+                multiplier=mult,
+            )
+            side = "앞면(150%)" if heads else "뒷면(300%)"
+            if res["dodged"]:
+                actor["nextAtkModPct"] = next_mod
+                logs.append(f"{actor['name']} [코인 토스 · {side}] -> {target['name']} 회피! (다음 공격 {next_mod:+d}%)")
+            else:
+                final_dmg, g_tag = _apply_gambler_mods(actor, res["damage"])
+                actor["nextAtkModPct"] = next_mod
+                mit = apply_damage_with_mitigation(target, final_dmg)
+                crit_txt = " 치명타!" if res["isCrit"] else ""
+                logs.append(
+                    f"{actor['name']} [코인 토스 · {side}]{g_tag} -> {target['name']} {mit['hpLost']}{crit_txt} (다음 공격 {next_mod:+d}%)"
+                )
+                _hit_reactions(actor, target, mit)
+                _on_hit_engravings(actor, target, mit["hpLost"])
+            return
+
+        if kind == "gambler_goldrush":
+            hp_pct = random.randint(1, 99)
+            hp_cost = 0
+            if actor["hp"] > 1:
+                hp_cost = min(actor["hp"] - 1, max(1, round(actor["hp"] * (hp_pct / 100.0))))
+                actor["hp"] -= hp_cost
+            gold_base = int(actor.get("gold", 0))
+            if not is_pvp and not actor.get("isBot") and actor.get("userId"):
+                rec = get_player(actor["userId"])
+                if rec:
+                    gold_base = int(rec.get("gold", 0))
+                    gold_cost = round(gold_base * 0.05)
+                    rec["gold"] = max(0, gold_base - gold_cost)
+                    set_player(rec)
+                    actor["gold"] = rec["gold"]
+                else:
+                    gold_cost = 0
+            else:
+                gold_cost = round(gold_base * 0.05)
+                actor["gold"] = max(0, gold_base - gold_cost)
+
+            res = resolve_damage(
+                raw_power=raw_power,
+                target_def=target["def"],
+                target_dodge_pct=target_dodge,
+                target_def_down_pct=target_def_down,
+                target_vuln_pct=target_vuln,
+                ignore_def_pct=ign_def,
+                attacker_atk_down_pct=atk_down,
+                crit_chance=actor["critChance"],
+                crit_damage=actor["critDamage"],
+                extra_crit_chance=extra_cc,
+                extra_crit_damage=extra_cd,
+                attacker_dmg_buff_pct=dmg_buff,
+                multiplier=5.0,
+            )
+            cost_txt = f"체력 -{hp_cost}({hp_pct}%) · 골드 -{gold_cost:,}G"
+            if res["dodged"]:
+                actor["nextAtkModPct"] = 0
+                logs.append(f"{actor['name']} [골드 러시] ({cost_txt}) -> {target['name']} 회피!")
+            else:
+                final_dmg, g_tag = _apply_gambler_mods(actor, res["damage"])
+                mit = apply_damage_with_mitigation(target, final_dmg)
+                crit_txt = " 치명타!" if res["isCrit"] else ""
+                logs.append(f"{actor['name']} [골드 러시]{g_tag} ({cost_txt}) -> {target['name']} {mit['hpLost']}{crit_txt}")
+                _hit_reactions(actor, target, mit)
+                _on_hit_engravings(actor, target, mit["hpLost"])
+            return
+
+        # gambler_allin
+        res = resolve_damage(
+            raw_power=raw_power,
+            target_def=target["def"],
+            target_dodge_pct=target_dodge,
+            target_def_down_pct=target_def_down,
+            target_vuln_pct=target_vuln,
+            ignore_def_pct=ign_def,
+            attacker_atk_down_pct=atk_down,
+            crit_chance=actor["critChance"],
+            crit_damage=actor["critDamage"],
+            extra_crit_chance=extra_cc,
+            extra_crit_damage=extra_cd,
+            attacker_dmg_buff_pct=dmg_buff,
+            multiplier=8.0,
+        )
+        if res["dodged"]:
+            actor["nextAtkModPct"] = 0
+            logs.append(f"{actor['name']} [ALL-IN] -> {target['name']} 회피!")
+        else:
+            final_dmg, g_tag = _apply_gambler_mods(actor, res["damage"])
+            mit = apply_damage_with_mitigation(target, final_dmg)
+            crit_txt = " 치명타!" if res["isCrit"] else ""
+            logs.append(f"{actor['name']} [ALL-IN]{g_tag} -> {target['name']} {mit['hpLost']}{crit_txt}")
+            if mit.get("triggeredUndying"):
+                logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+        if target["hp"] > 0:
+            actor["hp"] = 0
+            logs.append(f"ALL-IN 실패! {target['name']}이(가) 살아남아 {actor['name']}이(가) 즉시 사망했다!")
+        else:
+            logs.append(f"ALL-IN 성공! {target['name']}을(를) 단숨에 쓰러뜨렸다!")
+            if not res["dodged"]:
+                _on_hit_engravings(actor, target, mit["hpLost"])
+        return
+
     # 공격 스킬 공통 (attack / hybrid_attack / def_bonus_attack / paladin_shield)
     living_enemies = [e for e in enemies if e["hp"] > 0]
     chosen_single = next((e for e in living_enemies if e["id"] == preferred_target_id), None) or (living_enemies[0] if living_enemies else None)
@@ -725,14 +894,18 @@ def _execute_skill(
             if res["dodged"]:
                 dodges += 1
                 continue
-            mit = apply_damage_with_mitigation(target, res["damage"])
+            final_dmg, g_tag = _apply_gambler_mods(actor, res["damage"])
+            mit = apply_damage_with_mitigation(target, final_dmg)
             total_dmg += mit["hpLost"]
             if res["isCrit"]:
                 crits += 1
             if hit_count == 1:
                 _hit_reactions(actor, target, mit)
+                _check_gambler_unlock(actor, mit["hpLost"], logs, is_pvp=is_pvp)
             elif mit.get("triggeredUndying"):
                 logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+            if g_tag:
+                logs.append(f"{actor['name']} [{skill['name']}]{g_tag} -> {target['name']} {mit['hpLost']}")
 
         hit_txt = f" {hit_count}타" if hit_count > 1 else ""
         crit_txt = f" (치명타 {crits})" if crits > 0 else ""
@@ -760,6 +933,8 @@ def _execute_human_action(
     enemies: list[dict[str, Any]],
     logs: list[str],
     preferred_target_id: str | None = None,
+    *,
+    is_pvp: bool = False,
 ) -> None:
     if actor["hp"] <= 0:
         return
@@ -806,8 +981,10 @@ def _execute_human_action(
         if res["dodged"]:
             logs.append(f"{actor['name']} 기본공격 -> {target['name']} 회피!")
         else:
-            mit = apply_damage_with_mitigation(target, res["damage"])
-            logs.append(f"{actor['name']} 기본공격 -> {target['name']} {mit['hpLost']}{' 치명타!' if res['isCrit'] else ''} (+{stm_gain} 기력)")
+            final_dmg, g_tag = _apply_gambler_mods(actor, res["damage"])
+            mit = apply_damage_with_mitigation(target, final_dmg)
+            logs.append(f"{actor['name']} 기본공격{g_tag} -> {target['name']} {mit['hpLost']}{' 치명타!' if res['isCrit'] else ''} (+{stm_gain} 기력)")
+            _check_gambler_unlock(actor, mit["hpLost"], logs, is_pvp=is_pvp)
             if mit.get("triggeredUndying"):
                 logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
             # PvP 등에서 상대가 패링/카운터/방어반사 중일 경우 반응
@@ -854,9 +1031,9 @@ def _execute_human_action(
             if sk.get("targetType") == "enemy" and actor.get("paralyzeTurns", 0) > 0 and random.random() < 0.30:
                 logs.append(f"{actor['name']} 마비로 공격 불가!")
                 return
-            _execute_skill(actor, sk, allies, enemies, logs, preferred_target_id)
+            _execute_skill(actor, sk, allies, enemies, logs, preferred_target_id, is_pvp=is_pvp)
         else:
-            _execute_human_action(actor, "attack", allies, enemies, logs, preferred_target_id)
+            _execute_human_action(actor, "attack", allies, enemies, logs, preferred_target_id, is_pvp=is_pvp)
         return
 
     if action.startswith("item_"):
@@ -1129,7 +1306,9 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
             set_player(tp)
             if uid == session["ownerId"]:
                 owner_levels_gained = gained
-                if prev_class != tp["classId"] and tp["classId"] == "mimic":
+                if combatant and combatant.get("unlockedGambler"):
+                    promoted_to = "도박사"
+                elif prev_class != tp["classId"] and tp["classId"] == "mimic":
                     promoted_to = "흉내쟁이"
 
         _unregister_session(session)
@@ -1355,7 +1534,7 @@ def resolve_pvp_round(session: dict[str, Any]) -> dict[str, Any]:
             break
         actor = f1 if f1["id"] == uid else f2
         opp = f2 if actor is f1 else f1
-        _execute_human_action(actor, actions.get(actor["userId"], "attack"), [actor], [opp], logs, opp["id"])
+        _execute_human_action(actor, actions.get(actor["userId"], "attack"), [actor], [opp], logs, opp["id"], is_pvp=True)
 
     _tick_unit_end_of_turn(f1, logs)
     _tick_unit_end_of_turn(f2, logs)

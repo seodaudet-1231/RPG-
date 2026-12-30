@@ -18,6 +18,7 @@ from .formulas import (
     get_display_class_name,
     get_engraving_slot_count,
     get_player_engravings,
+    get_stat_reset_cost,
     get_unlocked_skills,
     resolve_turn_order,
 )
@@ -96,9 +97,47 @@ def build_slot_view(user_id: str | int, account: dict[str, Any] | None) -> tuple
                     label=f"슬롯 {idx + 1} (현재)" if active_slot == idx else f"슬롯 {idx + 1} 선택",
                     style=discord.ButtonStyle.primary if active_slot == idx else discord.ButtonStyle.secondary,
                     disabled=(active_slot == idx),
+                    row=0,
+                )
+            )
+            view.add_item(
+                discord.ui.Button(
+                    custom_id=_cid(user_id, "slot_delete_ask", str(idx)),
+                    label=f"슬롯 {idx + 1} 삭제",
+                    style=discord.ButtonStyle.danger,
+                    row=1,
                 )
             )
 
+    embed.set_footer(text="직업 초기화는 불가능하며, 캐릭터를 삭제하면 빈 슬롯에서 새로 시작할 수 있습니다.")
+    return embed, view
+
+
+def build_slot_delete_confirm_view(user_id: str | int, slot_index: int, player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
+    embed = discord.Embed(
+        color=COLORS["danger"],
+        title=f"슬롯 {slot_index + 1} 캐릭터 영구 삭제 확인",
+        description=(
+            f"**{player['name']}** (Lv.{player['level']} · {get_display_class_name(player)} · {player['gold']:,} G)\n\n"
+            "삭제한 캐릭터와 장비, 골드, 각인, 전적은 **복구할 수 없습니다**.\n"
+            "정말로 영구 삭제하시겠습니까?"
+        ),
+    )
+    view = _new_view()
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(user_id, "slot_delete_confirm", str(slot_index)),
+            label="영구 삭제",
+            style=discord.ButtonStyle.danger,
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(user_id, "slot_delete_cancel"),
+            label="취소",
+            style=discord.ButtonStyle.secondary,
+        )
+    )
     return embed, view
 
 
@@ -233,6 +272,46 @@ def build_stats_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
                 row=1 if idx < 3 else 2,
             )
         )
+    reset_cost = get_stat_reset_cost(player)
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(player["userId"], "stat_reset_ask"),
+            label=f"스탯 초기화 ({reset_cost:,} G)",
+            style=discord.ButtonStyle.danger,
+            disabled=int(player.get("gold", 0)) < reset_cost,
+            row=3,
+        )
+    )
+    embed.set_footer(text=f"스탯 초기화 비용: 레벨 × 500 G (현재 {reset_cost:,} G · 보유 {int(player.get('gold', 0)):,} G) · 직업 초기화 불가")
+    return embed, view
+
+
+def build_stat_reset_confirm_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
+    cost = get_stat_reset_cost(player)
+    embed = discord.Embed(
+        color=COLORS["warning"],
+        title="스탯 초기화 확인",
+        description=(
+            f"**{cost:,} G**를 지불하고 투자한 스탯을 모두 초기화하시겠습니까?\n"
+            f"• 보유 골드: **{int(player.get('gold', 0)):,} G** → **{int(player.get('gold', 0)) - cost:,} G**\n"
+            "• 현재 직업과 전직·각인은 유지되며 직업 초기화는 불가능합니다."
+        ),
+    )
+    view = _new_view()
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(player["userId"], "stat_reset_confirm"),
+            label=f"초기화 확정 (-{cost:,} G)",
+            style=discord.ButtonStyle.danger,
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(player["userId"], "stat_reset_cancel"),
+            label="취소",
+            style=discord.ButtonStyle.secondary,
+        )
+    )
     return embed, view
 
 
@@ -470,6 +549,12 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
         embed.add_field(
             name=cls["name"],
             value=f"{cls['description']}\n고정 스킬: **[흉내]**",
+            inline=False,
+        )
+    elif player["classId"] == "gambler":
+        embed.add_field(
+            name=f"{cls['name']} (패시브: {cls['passiveName']})",
+            value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*\n고유 스킬: **[코인 토스] · [골드 러시] · [ALL-IN]**",
             inline=False,
         )
     elif cls.get("advancements"):
@@ -741,7 +826,8 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
     if r.get("dropNames"):
         embed.add_field(name="전리품 드롭", value=", ".join(r["dropNames"]), inline=False)
     if r.get("promotedTo"):
-        embed.add_field(name="전직", value=f"Lv.30 무직 도달 — **{r['promotedTo']}**(으)로 전직했습니다!", inline=False)
+        reason = "모험가 상태로 정확히 777 피해 달성" if r["promotedTo"] == "도박사" else "Lv.30 무직 도달"
+        embed.add_field(name="전직", value=f"{reason} — **{r['promotedTo']}**(으)로 전직했습니다!", inline=False)
     if r.get("dungeonId") and r.get("participantCount", 1) >= 2:
         embed.add_field(
             name="파티 보상 지급",
@@ -832,8 +918,8 @@ def build_leaderboard_view(all_players: list[dict[str, Any]]) -> tuple[discord.E
 
 def build_help_embed() -> discord.Embed:
     embed = discord.Embed(color=COLORS["primary"], title="FANTASY — 명령어 안내")
-    embed.add_field(name="계정 · 기본", value="`/시작` 모험가 생성 (슬롯 1~2)\n`/슬롯` 캐릭터 슬롯 전환\n`/상태` · `/휴식` · `/출석`", inline=True)
-    embed.add_field(name="성장 · 장비", value="`/스탯` 6종 스탯 분배\n`/장비` 5부위 장착·세트·판매\n`/상점` 장비·물약 구매 · `/각인`", inline=True)
+    embed.add_field(name="계정 · 기본", value="`/시작` 모험가 생성 (슬롯 1~2)\n`/슬롯` 슬롯 전환·삭제\n`/상태` · `/휴식` · `/출석`", inline=True)
+    embed.add_field(name="성장 · 장비", value="`/스탯` 분배·초기화 (Lv×500G)\n`/장비` 5부위 장착·세트·판매\n`/상점` 장비·물약 구매 · `/각인`", inline=True)
     embed.add_field(name="직업 · 전투 · 유저", value="`/직업` · `/스킬` · `/전직`\n`/사냥` (Lv.1~30) · `/던전` (4인)\n`/대결` (PvP) · `/거래` (차이 10 미만) · `/랭킹`", inline=False)
     embed.set_footer(text=f"계정당 2슬롯 · 최대 Lv.{MAX_LEVEL} (현재 상한 Lv.{CURRENT_LEVEL_CAP}) · 각인 Lv.{ENGRAVING_LEVEL_STEP}마다 해금")
     return embed

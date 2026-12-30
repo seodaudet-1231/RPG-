@@ -35,7 +35,7 @@ from .combat import (
     submit_party_action,
     submit_pvp_action,
 )
-from .formulas import compute_derived_stats, create_new_player, get_engraving_slot_count
+from .formulas import compute_derived_stats, create_new_player, get_engraving_slot_count, reset_player_stats
 from .game_data import (
     ADVANCEMENT_LEVELS,
     COLORS,
@@ -55,6 +55,7 @@ from .game_data import (
     get_equipment_by_id,
 )
 from .storage import (
+    delete_player_in_slot,
     get_account,
     get_all_players,
     get_or_create_account,
@@ -96,7 +97,9 @@ from .ui import (
     build_result_view,
     build_shop_view,
     build_skills_view,
+    build_slot_delete_confirm_view,
     build_slot_view,
+    build_stat_reset_confirm_view,
     build_stats_view,
     build_status_view,
     build_trade_done_embed,
@@ -536,6 +539,41 @@ class FantasyRpgBot(discord.Client):
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
+        if action == "slot_delete_ask":
+            idx = int(param) if param.isdigit() else -1
+            target_p = get_player_in_slot(owner_id, idx)
+            if not target_p:
+                await interaction.response.send_message("비어 있는 슬롯입니다.", ephemeral=True)
+                return
+            active = get_active_combat(owner_id)
+            if active and active["mode"] == "dungeon" and len(active.get("participantIds") or []) > 1:
+                await interaction.response.send_message("파티 던전 진행 중에는 캐릭터를 삭제할 수 없습니다.", ephemeral=True)
+                return
+            embed, view = build_slot_delete_confirm_view(owner_id, idx, target_p)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "slot_delete_cancel":
+            embed, view = build_slot_view(owner_id, get_account(owner_id))
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "slot_delete_confirm":
+            idx = int(param) if param.isdigit() else -1
+            active = get_active_combat(owner_id)
+            if active and active["mode"] == "dungeon" and len(active.get("participantIds") or []) > 1:
+                await interaction.response.send_message("파티 던전 진행 중에는 캐릭터를 삭제할 수 없습니다.", ephemeral=True)
+                return
+            deleted = delete_player_in_slot(owner_id, idx)
+            if not deleted:
+                await interaction.response.send_message("삭제할 캐릭터를 찾을 수 없습니다.", ephemeral=True)
+                return
+            clear_active_combat(owner_id)
+            embed, view = build_slot_view(owner_id, get_account(owner_id))
+            embed.set_footer(text=f"슬롯 {idx + 1}의 {deleted['name']} 캐릭터가 영구 삭제되었습니다.")
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
         player = await self._require_player(interaction)
         if not player:
             return
@@ -559,6 +597,32 @@ class FantasyRpgBot(discord.Client):
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
+        if action == "stat_reset_ask":
+            if get_active_combat(owner_id):
+                await interaction.response.send_message("전투 중에는 스탯을 초기화할 수 없습니다.", ephemeral=True)
+                return
+            embed, view = build_stat_reset_confirm_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "stat_reset_cancel":
+            embed, view = build_stats_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "stat_reset_confirm":
+            if get_active_combat(owner_id):
+                await interaction.response.send_message("전투 중에는 스탯을 초기화할 수 없습니다.", ephemeral=True)
+                return
+            err = reset_player_stats(player)
+            if err:
+                await interaction.response.send_message(err, ephemeral=True)
+                return
+            set_player(player)
+            embed, view = build_stats_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
         if action == "equip_item" and values:
             iid = values[0]
             item = get_equipment_by_id(iid)
@@ -569,7 +633,7 @@ class FantasyRpgBot(discord.Client):
                 await interaction.response.send_message(f"요구 레벨(Lv.{item['levelReq']})이 부족합니다.", ephemeral=True)
                 return
             allowed = item.get("allowedClasses")
-            if allowed and player["classId"] not in allowed and not (player["classId"] == "mimic" and "adventurer" in allowed):
+            if allowed and player["classId"] not in allowed and not (player["classId"] in ("mimic", "gambler") and "adventurer" in allowed):
                 await interaction.response.send_message("현재 직업은 착용할 수 없는 장비입니다.", ephemeral=True)
                 return
             player["inventory"].remove(iid)
@@ -892,7 +956,7 @@ class FantasyRpgBot(discord.Client):
             embed, view = build_status_view(p)
             await interaction.response.send_message(**_send_kwargs(embed, view))
 
-        @self.tree.command(name="슬롯", description="캐릭터 슬롯 목록 확인 및 전환")
+        @self.tree.command(name="슬롯", description="캐릭터 슬롯 확인, 전환 및 삭제")
         @app_commands.describe(번호="전환할 슬롯 번호 (1 또는 2)")
         @app_commands.choices(번호=[app_commands.Choice(name="슬롯 1", value=1), app_commands.Choice(name="슬롯 2", value=2)])
         async def cmd_slot(interaction: discord.Interaction, 번호: int | None = None) -> None:
@@ -917,7 +981,7 @@ class FantasyRpgBot(discord.Client):
                 embed, view = build_status_view(p)
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
-        @self.tree.command(name="스탯", description="6종 스탯 확인 및 분배")
+        @self.tree.command(name="스탯", description="6종 스탯 확인, 분배 및 초기화 (레벨×500G)")
         @app_commands.describe(항목="투자할 스탯", 수치="투자할 포인트")
         @app_commands.choices(
             항목=[

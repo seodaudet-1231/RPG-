@@ -16,6 +16,7 @@ from .game_data import (
     PARTY_BOT_NAMES,
     START_STAT_POINTS,
     STAT_POINTS_PER_LEVEL,
+    STAT_RESET_COST_PER_LEVEL,
     STARTER_CLASS,
     find_advancement_node,
     get_class_meta,
@@ -372,6 +373,7 @@ def _base_combatant_status() -> dict[str, Any]:
         "burnTurns": 0,
         "freezeTurns": 0,
         "paralyzeTurns": 0,
+        "nextAtkModPct": 0,
         "cooldowns": {},
     }
 
@@ -387,6 +389,7 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
         "isPlayer": True,
         "isBot": False,
         "classId": player["classId"],
+        "gold": int(player.get("gold", 0)),
         "maxHp": d["maxHp"],
         "hp": d["maxHp"] if full_restore else min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"])))),
         "maxStm": d["maxStm"],
@@ -607,6 +610,30 @@ def grant_exp(player: dict[str, Any], gained_exp: int) -> int:
         player["hp"] = d["maxHp"]
         player["stm"] = d["maxStm"]
     return levels_gained
+
+
+def get_stat_reset_cost(player: dict[str, Any]) -> int:
+    return max(1, int(player["level"])) * STAT_RESET_COST_PER_LEVEL
+
+
+def reset_player_stats(player: dict[str, Any]) -> str | None:
+    """직업은 유지한 채 투자 스탯만 초기화 (비용: 레벨 x 500 골드)."""
+    cls = get_class_meta(player["classId"])
+    default_base = dict(cls["baseStats"])
+    expected_points = (int(player["level"]) - 1) * STAT_POINTS_PER_LEVEL + START_STAT_POINTS
+    cur_base = player.get("baseStats") or {}
+    if all(cur_base.get(k) == v for k, v in default_base.items()) and int(player.get("statPoints", 0)) == expected_points:
+        return "초기화할 투자 스탯이 없습니다."
+    cost = get_stat_reset_cost(player)
+    if int(player.get("gold", 0)) < cost:
+        return f"골드가 부족합니다. (필요: {cost:,} G / 보유: {int(player.get('gold', 0)):,} G)"
+    player["gold"] = int(player["gold"]) - cost
+    player["baseStats"] = default_base
+    player["statPoints"] = expected_points
+    d = compute_derived_stats(player)
+    player["hp"] = min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"]))))
+    player["stm"] = min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"]))))
+    return None
 
 
 def bar(current: int, maximum: int, length: int = 10) -> str:

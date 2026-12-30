@@ -119,6 +119,21 @@ def switch_active_slot(user_id: str | int, slot_index: int) -> dict[str, Any] | 
         return acc["slots"][slot_index]
 
 
+def delete_player_in_slot(user_id: str | int, slot_index: int) -> dict[str, Any] | None:
+    uid = str(user_id)
+    with _lock:
+        acc = _accounts.get(uid)
+        if not acc or slot_index not in (0, 1) or not acc["slots"][slot_index]:
+            return None
+        deleted = acc["slots"][slot_index]
+        acc["slots"][slot_index] = None
+        if acc.get("activeSlot", 0) == slot_index:
+            other = 1 if slot_index == 0 else 0
+            acc["activeSlot"] = other if acc["slots"][other] is not None else 0
+        save_players()
+        return deleted
+
+
 def get_all_players() -> list[dict[str, Any]]:
     with _lock:
         out: list[dict[str, Any]] = []

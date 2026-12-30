@@ -22,6 +22,7 @@ MAX_LEVEL = 75
 CURRENT_LEVEL_CAP = 30
 START_STAT_POINTS = 3
 STAT_POINTS_PER_LEVEL = 3
+STAT_RESET_COST_PER_LEVEL = 500
 MAX_CHARACTER_SLOTS = 2
 DAILY_COOLDOWN_MS = 20 * 60 * 60 * 1000
 
@@ -1009,6 +1010,63 @@ MIMIC_CLASS: dict[str, Any] = {
             "kind": "mimic",
             "targetType": "enemy",
             "unlockLevel": 30,
+        },
+    ],
+}
+
+# 모험가 상태로 한 번에 정확히 777 데미지를 입히면 해금되는 히든 직업 (일반 목록 미노출)
+GAMBLER_CLASS: dict[str, Any] = {
+    "id": "gambler",
+    "name": "도박사",
+    "role": "특수 · 확률 / 하이리스크",
+    "tier": 0,
+    "requiredLevel": 1,
+    "primaryStats": ["physAtk", "agi"],
+    "description": "모험가 상태로 단 한 번에 777의 피해를 꽂아 넣은 승부사. 모든 공격이 1%~777% 사이의 기적과 파멸을 넘나듭니다.",
+    "passiveName": "도박",
+    "passiveSummary": "데미지에 1%~777%가 곱해진다.",
+    "color": 0xF59E0B,
+    "baseStats": {"physAtk": 9, "magAtk": 6, "vit": 10, "def": 8, "agi": 9, "stm": 9},
+    "starterEquipmentIds": {"weapon": "w_wooden_club", "armor": "a_linen_tunic"},
+    "skills": [
+        {
+            "id": "sk_gam_cointoss",
+            "name": "코인 토스",
+            "description": "50% 확률로 150% 데미지 + 다음 공격 데미지 +50%, 50% 확률로 300% 데미지 + 다음 공격 데미지 -25%.",
+            "stmCost": 14,
+            "cooldown": 0,
+            "kind": "gambler_cointoss",
+            "damageType": "physical",
+            "targetType": "enemy",
+            "scalingStat": "physAtk",
+            "unlockLevel": 1,
+        },
+        {
+            "id": "sk_gam_goldrush",
+            "name": "골드 러시",
+            "description": "현재 체력의 1%~99%와 가진 돈의 5%를 소모한 뒤 500% 데미지를 입힌다.",
+            "stmCost": 18,
+            "cooldown": 2,
+            "kind": "gambler_goldrush",
+            "damageType": "physical",
+            "targetType": "enemy",
+            "multiplier": 5.0,
+            "scalingStat": "physAtk",
+            "unlockLevel": 1,
+        },
+        {
+            "id": "sk_gam_allin",
+            "name": "ALL-IN",
+            "description": "무조건 선공 + 800% 데미지. 상대가 사망하지 않을 시 자신이 사망한다.",
+            "stmCost": 24,
+            "cooldown": 3,
+            "kind": "gambler_allin",
+            "damageType": "physical",
+            "targetType": "enemy",
+            "multiplier": 8.0,
+            "priorityMove": True,
+            "scalingStat": "physAtk",
+            "unlockLevel": 1,
         },
     ],
 }
@@ -2240,6 +2298,7 @@ _DUNGEON_BY_ID: dict[str, dict[str, Any]] = {d["id"]: d for d in DUNGEONS}
 _CLASS_BY_ID: dict[str, dict[str, Any]] = {
     STARTER_CLASS["id"]: STARTER_CLASS,
     MIMIC_CLASS["id"]: MIMIC_CLASS,
+    GAMBLER_CLASS["id"]: GAMBLER_CLASS,
     **{c["id"]: c for c in CLASSES},
 }
 _ADV_NODE_BY_KEY: dict[tuple[str, str, str], dict[str, Any]] = {
