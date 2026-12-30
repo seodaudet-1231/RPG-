@@ -389,18 +389,14 @@ def _promote_hidden(actor: dict[str, Any], new_class_id: str, reason_text: str, 
     actor["promotedTo"] = new_meta["name"]
     actor["promotedReason"] = reason_text
     actor["skills"] = list(new_meta["skills"])[:3]
-    if new_class_id == "soul_cutter":
-        actor["ignoreDefBonusPct"] = float(actor.get("ignoreDefBonusPct", 0.0)) + 25.0
-        actor["stmLeechPct"] = float(actor.get("stmLeechPct", 0.0)) + 12.0
-    elif new_class_id == "saint":
+    if new_class_id == "saint":
         actor["healBonusPct"] = float(actor.get("healBonusPct", 0.0)) + 40.0
         actor["shieldBonusPct"] = float(actor.get("shieldBonusPct", 0.0)) + 40.0
         actor["regenPct"] = float(actor.get("regenPct", 0.0)) + 6.0
     elif new_class_id == "shaman":
         actor["statusProcBonus"] = float(actor.get("statusProcBonus", 0.0)) + 0.20
-    elif new_class_id == "clairvoyant":
-        actor["ignoreDodge"] = True
-        actor["highHpBonusPct"] = 40.0
+    elif new_class_id == "poison_king":
+        actor["seepingPoison"] = True
 
     tp = get_player(actor["userId"])
     if tp:
@@ -413,6 +409,21 @@ def _promote_hidden(actor: dict[str, Any], new_class_id: str, reason_text: str, 
         tp["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
         set_player(tp)
     logs.append(f"★ {reason_text} — {actor['name']}이(가) 히든 직업 [{new_meta['name']}](으)로 전직했습니다!")
+
+
+def _add_poison_stack(target: dict[str, Any], amount: int, logs: list[str], *, max_stacks: int = 10, source: str = "") -> int:
+    if target["hp"] <= 0 or amount <= 0:
+        return 0
+    prev = int(target.get("poisonStacks", 0))
+    nxt = min(max_stacks, prev + amount)
+    target["poisonStacks"] = nxt
+    target["poisonTurns"] = max(int(target.get("poisonTurns", 0)), 2)
+    tag = f"[{source}] " if source else ""
+    if nxt > prev:
+        logs.append(f"{target['name']} {tag}중독 +{nxt - prev}스택 (현재 {nxt}/{max_stacks}스택 · 턴당 {nxt * 2.5:g}%)")
+    else:
+        logs.append(f"{target['name']} {tag}중독 최대 유지 ({max_stacks}/{max_stacks}스택)")
+    return nxt - prev
 
 
 def _check_hidden_unlocks_on_kill(
@@ -431,14 +442,13 @@ def _check_hidden_unlocks_on_kill(
     if not is_boss:
         return
 
-    # 소울 커터: 마검사 + 마력 부여 버프 중 + 물·마공 합산 스킬로 보스 막타
+    # 독왕: 사냥꾼 상태로 중독된 보스 막타
     if (
-        actor.get("advancementTier2") in ("war_t2_magic_knight", "mag_t2_magic_knight")
-        and actor.get("buffTurns", 0) > 0
-        and skill is not None
-        and skill.get("kind") == "hybrid_attack"
+        actor.get("classId") == "archer"
+        and actor.get("advancementTier2") == "arc_t2_hunter"
+        and (target.get("poisonTurns", 0) > 0 or target.get("poisonStacks", 0) > 0)
     ):
-        _promote_hidden(actor, "soul_cutter", "마력 부여 중 보스 처치", logs)
+        _promote_hidden(actor, "poison_king", "중독 상태 보스 처치", logs)
         return
 
     # 주술사: 흑마법사 + 체력 5% 미만에서 보스 막타
@@ -459,21 +469,44 @@ def _check_hidden_unlocks_on_kill(
         _promote_hidden(actor, "saint", "신성의 대리인 처치", logs)
 
 
-def _record_crit_and_check_clairvoyant(actor: dict[str, Any], is_crit: bool, logs: list[str], *, is_pvp: bool = False) -> None:
-    if is_crit:
-        actor["critStreak"] = int(actor.get("critStreak", 0)) + 1
-    else:
-        actor["critStreak"] = 0
+_ARROW_ORDER = ("arrow_silver", "arrow_fire", "arrow_iron")
+_BULLET_ORDER = ("bullet_shock", "bullet_ap", "bullet_lead")
+
+
+def _consume_archer_ammo(actor: dict[str, Any], logs: list[str]) -> dict[str, Any] | None:
+    """궁수/독왕 물리 공격 시 보유 중인 화살·총탄 1발을 자동 소모하고 효과를 반환."""
+    if actor.get("isBot") or not actor.get("userId") or actor.get("classId") not in ("archer", "poison_king"):
+        return None
+    record = get_player(actor["userId"])
+    if not record:
+        return None
+    cons = record.get("consumables") or {}
+    order = (
+        (*_BULLET_ORDER, *_ARROW_ORDER)
+        if actor.get("advancementTier2") == "arc_t2_gunslinger"
+        else (*_ARROW_ORDER, *_BULLET_ORDER)
+    )
+    for aid in order:
+        if int(cons.get(aid, 0)) > 0:
+            cons[aid] = int(cons[aid]) - 1
+            record["consumables"] = cons
+            set_player(record)
+            item = get_consumable_by_id(aid)
+            if item:
+                logs.append(f"{actor['name']} [{item['name']}] 사용 (남은 {cons[aid]}발)")
+            return item
+    return None
+
+
+def _apply_ammo_status(ammo: dict[str, Any] | None, target: dict[str, Any], logs: list[str], status_proc_bonus: float = 0.0) -> None:
+    if not ammo or target["hp"] <= 0:
         return
-    if (
-        not is_pvp
-        and not actor.get("isBot")
-        and actor.get("userId")
-        and actor.get("classId") == "archer"
-        and actor.get("advancementTier2") == "arc_t2_marksman"
-        and actor["critStreak"] >= 3
-    ):
-        _promote_hidden(actor, "clairvoyant", "명사수 치명타 3연속 달성", logs)
+    if ammo.get("burnProcChance") and random.random() < min(1.0, float(ammo["burnProcChance"]) + status_proc_bonus):
+        target["burnTurns"] = max(target.get("burnTurns", 0), 2)
+        logs.append(f"{target['name']} [{ammo['name']}] 화상 (2턴 · 턴당 5% + 마법 피해 -20%)")
+    if ammo.get("paralyzeProcChance") and random.random() < min(1.0, float(ammo["paralyzeProcChance"]) + status_proc_bonus):
+        target["paralyzeTurns"] = max(target.get("paralyzeTurns", 0), 2)
+        logs.append(f"{target['name']} [{ammo['name']}] 마비 (2턴 · 30% 공격 불가)")
 
 
 def _check_gambler_unlock(actor: dict[str, Any], dealt_dmg: int, logs: list[str], *, is_pvp: bool = False) -> None:
@@ -529,10 +562,6 @@ def _execute_skill(
             drain = max(1, round(dealt * (attacker["lifestealBonusPct"] / 100.0)))
             attacker["hp"] = min(attacker["maxHp"], attacker["hp"] + drain)
             logs.append(f"{attacker['name']} [흡혈 각인] 체력 +{drain}")
-        if dealt > 0 and attacker.get("stmLeechPct", 0.0) > 0:
-            sgain = max(1, round(dealt * (attacker["stmLeechPct"] / 100.0)))
-            attacker["stm"] = min(attacker["maxStm"], attacker["stm"] + sgain)
-            logs.append(f"{attacker['name']} [영혼 절단] 기력 +{sgain}")
         if tgt["hp"] <= 0:
             return
         sp_bonus = float(attacker.get("statusProcBonus", 0.0))
@@ -730,6 +759,7 @@ def _execute_skill(
                 a["stunTurns"] = 0
                 a["poisonTurns"] = 0
                 a["poisonPct"] = 0.0
+                a["poisonStacks"] = 0
                 a["burnTurns"] = 0
                 a["freezeTurns"] = 0
                 a["paralyzeTurns"] = 0
@@ -809,6 +839,61 @@ def _execute_skill(
             f"{actor['name']} [{skill['name']}] 아군 전원 {skill.get('buffTurns', 2)}턴 버프 "
             f"(피해+{skill.get('damageBuffPct', 0)}% 치확+{skill.get('critChanceBonus', 0)}% 보호막+{skill.get('shieldMaxHpPct', 0)}%)"
         )
+        return
+
+    # 독왕 1스킬: 독무보 (80% 회피 + 중독 1스택)
+    if kind == "poison_step":
+        actor["buffTurns"] = max(actor.get("buffTurns", 0), int(skill.get("buffTurns", 1)))
+        actor["dodgeBonusPct"] = max(actor.get("dodgeBonusPct", 0), int(skill.get("dodgeBonusPct", 80)))
+        living_enemies = [e for e in enemies if e["hp"] > 0]
+        target = next((e for e in living_enemies if e["id"] == preferred_target_id), None) or (living_enemies[0] if living_enemies else None)
+        logs.append(f"{actor['name']} [독무보] ({actor['buffTurns']}턴 회피 {actor['dodgeBonusPct']}%)")
+        if target:
+            _add_poison_stack(target, int(skill.get("poisonStacks", 1)), logs, source="독무보")
+        return
+
+    # 독왕 3스킬: 만개독화 (모든 중독 스택 제거 후 스택 × 100% 물리 피해)
+    if kind == "poison_bloom":
+        living_enemies = [e for e in enemies if e["hp"] > 0]
+        target = next((e for e in living_enemies if e["id"] == preferred_target_id), None) or (living_enemies[0] if living_enemies else None)
+        if not target:
+            return
+        stacks = int(target.get("poisonStacks", 0))
+        if stacks <= 0:
+            logs.append(f"{actor['name']} [만개독화] -> {target['name']} 중독 스택이 없습니다!")
+            return
+        target["poisonStacks"] = 0
+        target["poisonTurns"] = 0
+        target["poisonPct"] = 0.0
+        target["poisonDmg"] = 0
+        ammo = _consume_archer_ammo(actor, logs)
+        ammo_ign = float(ammo.get("ignoreDefPct", 0.0)) if ammo else 0.0
+        ammo_mult = 1.0 + (float(ammo.get("dmgBonusPct", 0.0)) / 100.0) if ammo else 1.0
+        res = resolve_damage(
+            raw_power=actor["physPower"],
+            target_def=target["def"],
+            target_dodge_pct=0,
+            target_def_down_pct=target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0,
+            target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
+            ignore_def_pct=min(90.0, float(actor.get("ignoreDefBonusPct", 0.0)) + ammo_ign),
+            attacker_atk_down_pct=_get_atk_down_pct(actor, "physical"),
+            crit_chance=actor["critChance"],
+            crit_damage=actor["critDamage"],
+            extra_crit_chance=actor["critChanceBonus"] if actor.get("buffTurns", 0) > 0 else 0,
+            extra_crit_damage=actor["critDmgBonus"] if actor.get("buffTurns", 0) > 0 else 0,
+            attacker_dmg_buff_pct=actor["damageBuffPct"] if actor.get("buffTurns", 0) > 0 else 0,
+            multiplier=float(stacks),
+        )
+        hit_dmg = max(1, round(res["damage"] * ammo_mult)) if ammo_mult > 1.0 else res["damage"]
+        mit = apply_damage_with_mitigation(target, hit_dmg)
+        crit_txt = " 치명타!" if res["isCrit"] else ""
+        logs.append(f"{actor['name']} [만개독화 · {stacks}스택 폭발({stacks * 100}%)] -> {target['name']} {mit['hpLost']}{crit_txt}")
+        _hit_reactions(actor, target, mit)
+        if target["hp"] > 0:
+            _apply_ammo_status(ammo, target, logs, float(actor.get("statusProcBonus", 0.0)))
+            _on_hit_engravings(actor, target, mit["hpLost"])
+        else:
+            _check_hidden_unlocks_on_kill(actor, target, skill, logs, is_pvp=is_pvp)
         return
 
     # 수호자 수호의 외침
@@ -1033,6 +1118,9 @@ def _execute_skill(
         raw_power = actor["magPower"] if skill.get("scalingStat") == "magAtk" else actor["physPower"]
 
     dmg_type = skill.get("damageType") or ("magical" if skill.get("scalingStat") == "magAtk" else "physical")
+    ammo = _consume_archer_ammo(actor, logs) if dmg_type == "physical" else None
+    ammo_ign = float(ammo.get("ignoreDefPct", 0.0)) if ammo else 0.0
+    ammo_mult = 1.0 + (float(ammo.get("dmgBonusPct", 0.0)) / 100.0) if ammo else 1.0
     for target in targets:
         if skill.get("minHits") and skill.get("maxHits"):
             hit_count = random.randint(skill["minHits"], skill["maxHits"])
@@ -1042,16 +1130,17 @@ def _execute_skill(
         total_dmg = 0
         crits = 0
         dodges = 0
+        extra_stacks = 0
         for _ in range(hit_count):
             if target["hp"] <= 0:
                 break
             res = resolve_damage(
                 raw_power=raw_power,
                 target_def=target["def"],
-                target_dodge_pct=0 if actor.get("ignoreDodge") else (target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0),
+                target_dodge_pct=target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0,
                 target_def_down_pct=target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0,
                 target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
-                ignore_def_pct=min(90.0, float(skill.get("ignoreDefPct", 0)) + float(actor.get("ignoreDefBonusPct", 0.0))),
+                ignore_def_pct=min(90.0, float(skill.get("ignoreDefPct", 0)) + float(actor.get("ignoreDefBonusPct", 0.0)) + ammo_ign),
                 attacker_atk_down_pct=_get_atk_down_pct(actor, dmg_type),
                 crit_chance=actor["critChance"],
                 crit_damage=actor["critDamage"],
@@ -1064,17 +1153,17 @@ def _execute_skill(
             )
             if res["dodged"]:
                 dodges += 1
-                _record_crit_and_check_clairvoyant(actor, False, logs, is_pvp=is_pvp)
                 continue
             hit_dmg = res["damage"]
-            if float(actor.get("highHpBonusPct", 0.0)) > 0 and target["hp"] >= target["maxHp"] * 0.70:
-                hit_dmg = max(1, round(hit_dmg * (1.0 + float(actor["highHpBonusPct"]) / 100.0)))
+            if ammo_mult > 1.0:
+                hit_dmg = max(1, round(hit_dmg * ammo_mult))
             final_dmg, g_tag = _apply_gambler_mods(actor, hit_dmg)
             mit = apply_damage_with_mitigation(target, final_dmg)
             total_dmg += mit["hpLost"]
             if res["isCrit"]:
                 crits += 1
-            _record_crit_and_check_clairvoyant(actor, res["isCrit"], logs, is_pvp=is_pvp)
+            if skill.get("poisonStackChancePerHit") and random.random() < float(skill["poisonStackChancePerHit"]):
+                extra_stacks += 1
             if hit_count == 1:
                 _hit_reactions(actor, target, mit)
                 _check_gambler_unlock(actor, mit["hpLost"], logs, is_pvp=is_pvp)
@@ -1097,9 +1186,15 @@ def _execute_skill(
             _apply_debuffs(actor, target, skill, logs)
             if skill.get("stunChance"):
                 _try_apply_stun(target, skill["stunChance"], skill.get("stunTurns", 1), logs, float(actor.get("statusProcBonus", 0.0)))
+            if total_dmg > 0:
+                if actor.get("seepingPoison"):
+                    _add_poison_stack(target, 1, logs, source="스며드는 독")
+                if extra_stacks > 0:
+                    _add_poison_stack(target, extra_stacks, logs, source=skill["name"])
+                _apply_ammo_status(ammo, target, logs, float(actor.get("statusProcBonus", 0.0)))
             _on_hit_engravings(actor, target, total_dmg)
         else:
-            if total_dmg > 0 and (actor.get("lifestealBonusPct", 0.0) > 0 or actor.get("stmLeechPct", 0.0) > 0):
+            if total_dmg > 0 and actor.get("lifestealBonusPct", 0.0) > 0:
                 _on_hit_engravings(actor, target, total_dmg)
             _check_hidden_unlocks_on_kill(actor, target, skill, logs, is_pvp=is_pvp)
 
@@ -1142,13 +1237,16 @@ def _execute_human_action(
         raw_pow = actor["magPower"] if actor["magPower"] > actor["physPower"] else actor["physPower"]
         basic_dmg_type = "magical" if actor["magPower"] > actor["physPower"] else "physical"
         atk_mult = 1.0 + float(actor.get("basicAtkBonusPct", 0.0)) / 100.0
+        ammo = _consume_archer_ammo(actor, logs) if basic_dmg_type == "physical" else None
+        ammo_ign = float(ammo.get("ignoreDefPct", 0.0)) if ammo else 0.0
+        ammo_mult = 1.0 + (float(ammo.get("dmgBonusPct", 0.0)) / 100.0) if ammo else 1.0
         res = resolve_damage(
             raw_power=raw_pow,
             target_def=target["def"],
-            target_dodge_pct=0 if actor.get("ignoreDodge") else (target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0),
+            target_dodge_pct=target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0,
             target_def_down_pct=target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0,
             target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
-            ignore_def_pct=float(actor.get("ignoreDefBonusPct", 0.0)),
+            ignore_def_pct=min(90.0, float(actor.get("ignoreDefBonusPct", 0.0)) + ammo_ign),
             attacker_atk_down_pct=_get_atk_down_pct(actor, basic_dmg_type),
             crit_chance=actor["critChance"],
             crit_damage=actor["critDamage"],
@@ -1158,16 +1256,14 @@ def _execute_human_action(
             multiplier=atk_mult,
         )
         if res["dodged"]:
-            _record_crit_and_check_clairvoyant(actor, False, logs, is_pvp=is_pvp)
             logs.append(f"{actor['name']} 기본공격 -> {target['name']} 회피!")
         else:
             hit_dmg = res["damage"]
-            if float(actor.get("highHpBonusPct", 0.0)) > 0 and target["hp"] >= target["maxHp"] * 0.70:
-                hit_dmg = max(1, round(hit_dmg * (1.0 + float(actor["highHpBonusPct"]) / 100.0)))
+            if ammo_mult > 1.0:
+                hit_dmg = max(1, round(hit_dmg * ammo_mult))
             final_dmg, g_tag = _apply_gambler_mods(actor, hit_dmg)
             mit = apply_damage_with_mitigation(target, final_dmg)
             logs.append(f"{actor['name']} 기본공격{g_tag} -> {target['name']} {mit['hpLost']}{' 치명타!' if res['isCrit'] else ''} (+{stm_gain} 기력)")
-            _record_crit_and_check_clairvoyant(actor, res["isCrit"], logs, is_pvp=is_pvp)
             _check_gambler_unlock(actor, mit["hpLost"], logs, is_pvp=is_pvp)
             _check_hidden_unlocks_on_kill(actor, target, None, logs, is_pvp=is_pvp)
             if mit.get("triggeredUndying"):
@@ -1192,12 +1288,11 @@ def _execute_human_action(
                     drain = max(1, round(mit["hpLost"] * (actor["lifestealBonusPct"] / 100.0)))
                     actor["hp"] = min(actor["maxHp"], actor["hp"] + drain)
                     logs.append(f"{actor['name']} [흡혈 각인] 체력 +{drain}")
-                if actor.get("stmLeechPct", 0.0) > 0:
-                    sgain = max(1, round(mit["hpLost"] * (actor["stmLeechPct"] / 100.0)))
-                    actor["stm"] = min(actor["maxStm"], actor["stm"] + sgain)
-                    logs.append(f"{actor['name']} [영혼 절단] 기력 +{sgain}")
                 if target["hp"] > 0:
+                    if actor.get("seepingPoison"):
+                        _add_poison_stack(target, 1, logs, source="스며드는 독")
                     sp_bonus = float(actor.get("statusProcBonus", 0.0))
+                    _apply_ammo_status(ammo, target, logs, sp_bonus)
                     if actor.get("burnProcChance", 0.0) > 0 and random.random() < min(1.0, actor["burnProcChance"] + sp_bonus):
                         target["burnTurns"] = max(target.get("burnTurns", 0), 2)
                         logs.append(f"{target['name']} [화염 각인] 화상 (2턴 · 턴당 5% + 마법 피해 -20%)")
@@ -1456,9 +1551,9 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
                     for dr in m["drops"]:
                         if random.random() < dr["chance"]:
                             drop_ids.append(dr["itemId"])
-            total_exp += dungeon["clearExpBonus"]
-            total_gold += dungeon["clearGoldBonus"]
-            if dungeon["rewardItemIds"] and random.random() < 0.7:
+            total_exp = round(total_exp * 0.5) + dungeon["clearExpBonus"]
+            total_gold = round(total_gold * 0.5) + dungeon["clearGoldBonus"]
+            if dungeon["rewardItemIds"] and random.random() < 0.35:
                 drop_ids.append(random.choice(dungeon["rewardItemIds"]))
         else:
             for e in enemies:
@@ -1558,15 +1653,19 @@ def _tick_unit_end_of_turn(unit: dict[str, Any], logs: list[str]) -> None:
         unit["hp"] = min(unit["maxHp"], unit["hp"] + heal)
         logs.append(f"{unit['name']} [재생 각인] 체력 +{heal}")
 
-    if unit["hp"] > 0 and unit.get("poisonTurns", 0) > 0:
+    if unit["hp"] > 0 and (unit.get("poisonTurns", 0) > 0 or unit.get("poisonStacks", 0) > 0):
+        stacks = int(unit.get("poisonStacks", 0))
         pct_dmg = round(unit["maxHp"] * (float(unit.get("poisonPct", 0.0)) / 100.0)) if unit.get("poisonPct", 0.0) > 0 else 0
-        pdmg = max(1, max(int(unit.get("poisonDmg", 0)), pct_dmg))
+        stack_dmg = round(unit["maxHp"] * (0.025 * stacks)) if stacks > 0 else 0
+        pdmg = max(1, max(int(unit.get("poisonDmg", 0)), pct_dmg, stack_dmg))
         apply_damage_with_mitigation(unit, pdmg)
-        logs.append(f"{unit['name']} 중독 피해 -{pdmg}")
-        unit["poisonTurns"] -= 1
-        if unit["poisonTurns"] == 0:
-            unit["poisonDmg"] = 0
-            unit["poisonPct"] = 0.0
+        st_txt = f" ({stacks}스택)" if stacks > 0 else ""
+        logs.append(f"{unit['name']} 중독 피해 -{pdmg}{st_txt}")
+        if unit.get("poisonTurns", 0) > 0:
+            unit["poisonTurns"] -= 1
+            if unit["poisonTurns"] == 0:
+                unit["poisonDmg"] = 0
+                unit["poisonPct"] = 0.0
 
     if unit["hp"] > 0 and unit.get("burnTurns", 0) > 0:
         bdmg = max(1, round(unit["maxHp"] * 0.05))

@@ -83,7 +83,7 @@ def get_advancement_stat_bonus(player: dict[str, Any]) -> dict[str, int]:
 
 def get_unlocked_skills(player_or_class_id: dict[str, Any] | str, level: int = 1) -> list[dict[str, Any]]:
     """현재 단계 직업(0차/1차/2차/히든)의 고유 스킬을 반환."""
-    hidden_ids = {"mimic", "gambler", "soul_cutter", "saint", "shaman", "clairvoyant"}
+    hidden_ids = {"mimic", "gambler", "saint", "shaman", "poison_king"}
     if isinstance(player_or_class_id, dict):
         player = player_or_class_id
         cid = player["classId"]
@@ -379,11 +379,11 @@ def _base_combatant_status() -> dict[str, Any]:
         "poisonTurns": 0,
         "poisonDmg": 0,
         "poisonPct": 0.0,
+        "poisonStacks": 0,
         "burnTurns": 0,
         "freezeTurns": 0,
         "paralyzeTurns": 0,
         "nextAtkModPct": 0,
-        "critStreak": 0,
         "cooldowns": {},
     }
 
@@ -395,8 +395,7 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
     cid = player["classId"]
     heal_bonus = float(eng["healBonusPct"]) + (40.0 if cid == "saint" else 0.0)
     shield_bonus = 40.0 if cid == "saint" else 0.0
-    ignore_def_bonus = float(eng["ignoreDefBonusPct"]) + (25.0 if cid == "soul_cutter" else 0.0)
-    stm_leech_pct = 12.0 if cid == "soul_cutter" else 0.0
+    ignore_def_bonus = float(eng["ignoreDefBonusPct"])
     regen_pct = float(eng["regenPct"]) + (6.0 if cid == "saint" else 0.0)
     status_proc_bonus = 0.20 if cid == "shaman" else 0.0
     unit = {
@@ -432,14 +431,12 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
         "healBonusPct": heal_bonus,
         "shieldBonusPct": shield_bonus,
         "lifestealBonusPct": float(eng["lifestealBonusPct"]),
-        "stmLeechPct": stm_leech_pct,
         "ignoreDefBonusPct": ignore_def_bonus,
         "regenPct": regen_pct,
         "firstTurnPriority": bool(eng["firstTurnPriority"]),
         "undying": bool(eng["undying"]),
         "undyingUsed": False,
-        "ignoreDodge": cid == "clairvoyant",
-        "highHpBonusPct": 40.0 if cid == "clairvoyant" else 0.0,
+        "seepingPoison": cid == "poison_king",
     }
     unit.update(_base_combatant_status())
     return unit

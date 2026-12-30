@@ -342,7 +342,10 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
             b_tag = " [보스전용]" if item.get("bossOnly") else ""
             inv_lines.append(f"• {item['name']}{b_tag} x{counts[iid]} ({SLOT_LABELS[item['slot']]} · Lv.{item['levelReq']}) — {format_equip_bonuses(item)}")
 
-    pot_lines = [f"• {c['name']}: {player['consumables'].get(c['id'], 0)}개" for c in CONSUMABLES]
+    potions = [c for c in CONSUMABLES if c.get("kind") != "ammo"]
+    ammos = [c for c in CONSUMABLES if c.get("kind") == "ammo"]
+    pot_lines = [f"• {c['name']}: {player['consumables'].get(c['id'], 0)}개" for c in potions]
+    ammo_lines = [f"• {c['name']}: {player['consumables'].get(c['id'], 0)}발" for c in ammos if player["consumables"].get(c["id"], 0) > 0]
 
     embed = discord.Embed(color=COLORS["primary"], title=f"{player['name']} — 장비 · 인벤토리")
     embed.add_field(name="착용 중인 장비", value="\n".join(eq_lines), inline=False)
@@ -351,6 +354,8 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
         embed.add_field(name="적용 중인 세트 효과", value="\n".join(set_lines), inline=False)
     embed.add_field(name=f"가방 ({len(player['inventory'])}개)", value="\n".join(inv_lines) or "보유 중인 여분 장비가 없습니다.", inline=False)
     embed.add_field(name="소비 아이템", value="\n".join(pot_lines), inline=False)
+    if ammo_lines:
+        embed.add_field(name="보유 화살 · 총탄 (궁수/독왕 자동 소모)", value="\n".join(ammo_lines), inline=False)
 
     view = _new_view()
     row = 0
@@ -382,7 +387,7 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
             view.add_item(discord.ui.Select(custom_id=_cid(player["userId"], "sell_item"), placeholder="판매할 장비 선택 (구매가의 50%)", options=sell_opts, row=row))
             row += 1
 
-    for c in CONSUMABLES:
+    for c in potions:
         cnt = player["consumables"].get(c["id"], 0)
         view.add_item(
             discord.ui.Button(
@@ -399,11 +404,13 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
 
 def build_shop_view(player: dict[str, Any], tab: str = "weapon") -> tuple[discord.Embed, discord.ui.View]:
     is_cons = tab == "consumable"
-    items = (
-        CONSUMABLES
-        if is_cons
-        else [e for e in EQUIPMENT if not e.get("bossOnly") and e["slot"] == tab]
-    )
+    is_ammo = tab == "ammo"
+    if is_cons:
+        items = [c for c in CONSUMABLES if c.get("kind") != "ammo"]
+    elif is_ammo:
+        items = [c for c in CONSUMABLES if c.get("kind") == "ammo"]
+    else:
+        items = [e for e in EQUIPMENT if not e.get("bossOnly") and e["slot"] == tab]
 
     def _shop_line(e: dict[str, Any]) -> str:
         s_tag = ""
@@ -413,11 +420,14 @@ def build_shop_view(player: dict[str, Any], tab: str = "weapon") -> tuple[discor
                 s_tag = f" · [{sdef['name']} 세트]"
         return f"• **{e['name']}** [{e['rarity']}] · Lv.{e['levelReq']}{s_tag} · **{e['price']} G**\n  └ {format_equip_bonuses(e)}"
 
-    desc = (
-        "\n".join(f"• **{c['name']}** ({c['price']} G) — {c['description']}" for c in items)
-        if is_cons
-        else "\n".join(_shop_line(e) for e in items[:25])
-    )
+    if is_cons or is_ammo:
+        desc_lines = []
+        for c in items:
+            qty_txt = f" ({c['packQty']}발)" if c.get("packQty") else ""
+            desc_lines.append(f"• **{c['name']}**{qty_txt} ({c['price']} G) — {c['description']}")
+        desc = "\n".join(desc_lines)
+    else:
+        desc = "\n".join(_shop_line(e) for e in items[:25])
     embed = discord.Embed(color=COLORS["warning"], title=f"상점 — 보유 골드 {player['gold']} G", description=desc[:4000] or "판매 상품이 없습니다.")
     embed.set_footer(text="몬스터 고유 장비(보스 전리품)는 상점에서 판매하지 않습니다.")
     view = _new_view()
@@ -430,25 +440,27 @@ def build_shop_view(player: dict[str, Any], tab: str = "weapon") -> tuple[discor
                 row=0,
             )
         )
-    view.add_item(
-        discord.ui.Button(
-            custom_id=_cid(player["userId"], "shop_tab", "consumable"),
-            label="물약·소모품",
-            style=discord.ButtonStyle.primary if tab == "consumable" else discord.ButtonStyle.secondary,
-            row=1,
+    for t_key, label in (("consumable", "물약·소모품"), ("ammo", "화살·총탄")):
+        view.add_item(
+            discord.ui.Button(
+                custom_id=_cid(player["userId"], "shop_tab", t_key),
+                label=label,
+                style=discord.ButtonStyle.primary if tab == t_key else discord.ButtonStyle.secondary,
+                row=1,
+            )
         )
-    )
     if items:
+        placeholder = "구매할 화살·총탄 선택" if is_ammo else ("구매할 물약 선택" if is_cons else "구매할 장비 선택")
         view.add_item(
             discord.ui.Select(
-                custom_id=_cid(player["userId"], "buy_cons" if is_cons else "buy_equip"),
-                placeholder="구매할 물약 선택" if is_cons else "구매할 장비 선택",
+                custom_id=_cid(player["userId"], "buy_cons" if (is_cons or is_ammo) else "buy_equip"),
+                placeholder=placeholder,
                 row=2,
                 options=[
                     discord.SelectOption(
-                        label=f"{i['name']} — {i['price']} G"[:100],
+                        label=(f"{i['name']} x{i['packQty']} — {i['price']} G" if i.get("packQty") else f"{i['name']} — {i['price']} G")[:100],
                         value=i["id"],
-                        description=(i["description"] if is_cons else f"Lv.{i['levelReq']} · {format_equip_bonuses(i)}")[:100],
+                        description=(i["description"] if (is_cons or is_ammo) else f"Lv.{i['levelReq']} · {format_equip_bonuses(i)}")[:100],
                     )
                     for i in items[:25]
                 ],
@@ -557,7 +569,7 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
             value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*\n고유 스킬: **[코인 토스] · [골드 러시] · [ALL-IN]**",
             inline=False,
         )
-    elif player["classId"] in ("soul_cutter", "saint", "shaman", "clairvoyant"):
+    elif player["classId"] in ("saint", "shaman", "poison_king"):
         sk_names = " · ".join(f"[{s['name']}]" for s in cls["skills"])
         embed.add_field(
             name=f"{cls['name']} (패시브: {cls['passiveName']})",
@@ -835,10 +847,9 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
     if r.get("promotedTo"):
         reason_map = {
             "도박사": "모험가 상태로 정확히 777 피해 달성",
-            "소울 커터": "마력 부여 중 보스 처치",
             "성자": "신성의 대리인 처치",
             "주술사": "흑마법사 체력 5% 미만 보스 처치",
-            "천리안": "명사수 치명타 3연속 달성",
+            "독왕": "사냥꾼 중독 상태 보스 처치",
             "흉내쟁이": "Lv.30 무직 도달",
         }
         reason = reason_map.get(r["promotedTo"], "특수 조건 달성")

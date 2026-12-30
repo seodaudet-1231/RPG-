@@ -636,10 +636,9 @@ class FantasyRpgBot(discord.Client):
             compat_map = {
                 "mimic": ("adventurer",),
                 "gambler": ("adventurer",),
-                "soul_cutter": ("adventurer", "warrior", "mage"),
                 "saint": ("adventurer", "priest"),
                 "shaman": ("adventurer", "mage"),
-                "clairvoyant": ("adventurer", "archer"),
+                "poison_king": ("adventurer", "archer"),
             }
             compat = compat_map.get(player["classId"], ())
             if allowed and player["classId"] not in allowed and not any(c in allowed for c in compat):
@@ -683,6 +682,9 @@ class FantasyRpgBot(discord.Client):
             if not pot or player["consumables"].get(param, 0) <= 0:
                 await interaction.response.send_message("보유한 물약이 없습니다.", ephemeral=True)
                 return
+            if pot.get("kind") == "ammo":
+                await interaction.response.send_message("화살·총탄은 궁수/독왕 전투 공격 시 자동으로 사용됩니다.", ephemeral=True)
+                return
             d = compute_derived_stats(player)
             player["consumables"][param] -= 1
             if pot.get("restoreHp"):
@@ -723,9 +725,11 @@ class FantasyRpgBot(discord.Client):
                 await interaction.response.send_message(f"골드가 부족합니다. ({player['gold']}/{item['price']} G)", ephemeral=True)
                 return
             player["gold"] -= item["price"]
-            player["consumables"][item["id"]] = player["consumables"].get(item["id"], 0) + 1
+            qty = int(item.get("packQty", 1))
+            player["consumables"][item["id"]] = player["consumables"].get(item["id"], 0) + qty
             set_player(player)
-            embed, view = build_shop_view(player, "consumable")
+            next_tab = "ammo" if item.get("kind") == "ammo" else "consumable"
+            embed, view = build_shop_view(player, next_tab)
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
