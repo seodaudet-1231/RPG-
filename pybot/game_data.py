@@ -1143,7 +1143,7 @@ GAMBLER_CLASS: dict[str, Any] = {
     ],
 }
 
-# 사냥꾼(arc_t2_hunter) 상태로 중독된 보스 처치 시 해금 (일반 목록 미노출)
+# 사냥꾼(arc_t2_hunter) 상태로 중독 100회 부여 시 해금 (일반 목록 미노출)
 POISON_KING_CLASS: dict[str, Any] = {
     "id": "poison_king",
     "name": "독왕",

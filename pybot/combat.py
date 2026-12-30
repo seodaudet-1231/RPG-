@@ -335,7 +335,7 @@ def _try_apply_stun(target: dict[str, Any], chance: float, turns: int, logs: lis
     logs.append(f"{target['name']} {turns}턴 스턴!")
 
 
-def _apply_debuffs(actor: dict[str, Any], target: dict[str, Any], skill: dict[str, Any], logs: list[str]) -> None:
+def _apply_debuffs(actor: dict[str, Any], target: dict[str, Any], skill: dict[str, Any], logs: list[str], *, is_pvp: bool = False) -> None:
     if skill.get("defDownTurns") and skill.get("defDownPct"):
         target["defDownTurns"] = max(target.get("defDownTurns", 0), skill["defDownTurns"])
         target["defDownPct"] = max(target.get("defDownPct", 0), skill["defDownPct"])
@@ -352,6 +352,7 @@ def _apply_debuffs(actor: dict[str, Any], target: dict[str, Any], skill: dict[st
         target["poisonTurns"] = max(target.get("poisonTurns", 0), skill["poisonTurns"])
         target["poisonDmg"] = max(target.get("poisonDmg", 0), p_dmg)
         logs.append(f"{target['name']} 중독 ({target['poisonDmg']}/턴 · {skill['poisonTurns']}턴)")
+        _record_hunter_poison(actor, logs, is_pvp=is_pvp)
 
 
 def _apply_buff_stats(unit: dict[str, Any], skill: dict[str, Any]) -> None:
@@ -426,6 +427,26 @@ def _add_poison_stack(target: dict[str, Any], amount: int, logs: list[str], *, m
     return nxt - prev
 
 
+def _record_hunter_poison(actor: dict[str, Any], logs: list[str], *, is_pvp: bool = False) -> None:
+    if (
+        is_pvp
+        or actor.get("isBot")
+        or not actor.get("userId")
+        or actor.get("classId") != "archer"
+        or actor.get("advancementTier2") != "arc_t2_hunter"
+    ):
+        return
+    tp = get_player(actor["userId"])
+    if not tp or tp.get("classId") != "archer" or tp.get("advancementTier2") != "arc_t2_hunter":
+        return
+    rec = tp.setdefault("statsRecord", {})
+    cnt = int(rec.get("hunterPoisonCount", 0)) + 1
+    rec["hunterPoisonCount"] = cnt
+    set_player(tp)
+    if cnt >= 100:
+        _promote_hidden(actor, "poison_king", "사냥꾼 중독 100회 달성", logs)
+
+
 def _check_hidden_unlocks_on_kill(
     actor: dict[str, Any],
     target: dict[str, Any],
@@ -440,15 +461,6 @@ def _check_hidden_unlocks_on_kill(
     mob = get_monster_by_id(mob_id) if mob_id else None
     is_boss = bool(mob and mob.get("isBoss"))
     if not is_boss:
-        return
-
-    # 독왕: 사냥꾼 상태로 중독된 보스 막타
-    if (
-        actor.get("classId") == "archer"
-        and actor.get("advancementTier2") == "arc_t2_hunter"
-        and (target.get("poisonTurns", 0) > 0 or target.get("poisonStacks", 0) > 0)
-    ):
-        _promote_hidden(actor, "poison_king", "중독 상태 보스 처치", logs)
         return
 
     # 주술사: 흑마법사 + 체력 5% 미만에서 보스 막타
@@ -580,6 +592,7 @@ def _execute_skill(
             tgt["poisonTurns"] = max(tgt.get("poisonTurns", 0), 2)
             tgt["poisonDmg"] = max(tgt.get("poisonDmg", 0), pdmg)
             logs.append(f"{tgt['name']} [맹독 각인] 중독 ({tgt['poisonDmg']}/턴 · 물리 피해 -20% · 2턴)")
+            _record_hunter_poison(attacker, logs, is_pvp=is_pvp)
 
     def _hit_reactions(attacker: dict[str, Any], tgt: dict[str, Any], mit: dict[str, Any]) -> None:
         if mit.get("triggeredUndying"):
@@ -1183,7 +1196,7 @@ def _execute_skill(
         logs.append(f"{actor['name']} [{skill['name']}]{hit_txt} -> {target['name']} {total_dmg}{crit_txt}{dodge_txt}{heal_txt}")
 
         if target["hp"] > 0:
-            _apply_debuffs(actor, target, skill, logs)
+            _apply_debuffs(actor, target, skill, logs, is_pvp=is_pvp)
             if skill.get("stunChance"):
                 _try_apply_stun(target, skill["stunChance"], skill.get("stunTurns", 1), logs, float(actor.get("statusProcBonus", 0.0)))
             if total_dmg > 0:
@@ -1307,6 +1320,7 @@ def _execute_human_action(
                         target["poisonTurns"] = max(target.get("poisonTurns", 0), 2)
                         target["poisonDmg"] = max(target.get("poisonDmg", 0), pdmg)
                         logs.append(f"{target['name']} [맹독 각인] 중독 ({target['poisonDmg']}/턴 · 물리 피해 -20% · 2턴)")
+                        _record_hunter_poison(actor, logs, is_pvp=is_pvp)
         return
 
     if action.startswith("skill_"):

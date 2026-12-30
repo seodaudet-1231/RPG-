@@ -747,7 +747,12 @@ class FantasyRpgBot(discord.Client):
 
         if action == "advance_t1":
             if player["classId"] != STARTER_CLASS["id"]:
-                await interaction.response.send_message("이미 1차 전직을 완료했습니다.", ephemeral=True)
+                if player["classId"] == "mimic":
+                    await interaction.response.send_message("Lv.30 도달로 [흉내쟁이]가 되어 일반 전직을 진행할 수 없습니다.", ephemeral=True)
+                elif player["classId"] in ("gambler", "saint", "shaman", "poison_king"):
+                    await interaction.response.send_message("히든 직업 상태에서는 일반 전직을 진행할 수 없습니다.", ephemeral=True)
+                else:
+                    await interaction.response.send_message("이미 1차 전직을 완료했습니다.", ephemeral=True)
                 return
             req_lv = ADVANCEMENT_LEVELS["tier1"]
             if player["level"] < req_lv:
@@ -787,7 +792,7 @@ class FantasyRpgBot(discord.Client):
             tier_str, node_id = param.split("_", 1)
             tier_num = int(tier_str)
             if player["classId"] == STARTER_CLASS["id"]:
-                await interaction.response.send_message("먼저 Lv.5에 1차 전직을 완료해야 합니다.", ephemeral=True)
+                await interaction.response.send_message("먼저 1차 전직(전사/궁수/마법사/사제)을 완료하면 바로 2차 전직을 선택할 수 있습니다.", ephemeral=True)
                 return
             if tier_num < 2:
                 await interaction.response.send_message("1차 전직은 전용 버튼을 사용해 주세요.", ephemeral=True)

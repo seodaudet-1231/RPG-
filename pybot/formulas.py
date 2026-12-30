@@ -345,6 +345,7 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
             "orcChieftainSolos": 0,
             "pvpWins": 0,
             "pvpLosses": 0,
+            "hunterPoisonCount": 0,
         },
     }
     d = compute_derived_stats(player)

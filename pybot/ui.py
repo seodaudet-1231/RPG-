@@ -540,6 +540,7 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
 
     if player["classId"] == STARTER_CLASS["id"]:
         req_t1 = ADVANCEMENT_LEVELS["tier1"]
+        req_t2 = ADVANCEMENT_LEVELS["tier2"]
         unlocked_t1 = player["level"] >= req_t1
         t1_lines = [f"• **{c['name']}** — {c['role']}" for c in CLASSES]
         embed.add_field(
@@ -547,6 +548,18 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
             value="\n".join(t1_lines)[:1024],
             inline=False,
         )
+        if player["level"] >= req_t2:
+            embed.add_field(
+                name=f"2차 전직 (요구 Lv.{req_t2} · 1차 선택 후 즉시 가능)",
+                value=(
+                    "아래에서 **1차 직업**을 먼저 선택하면 바로 같은 화면에서 **2차 전직**을 이어서 선택할 수 있습니다.\n"
+                    "*(Lv.20 이상이어도 1차 직업을 먼저 선택해야 합니다.)*"
+                ),
+                inline=False,
+            )
+            embed.set_footer(text="1차 전직은 Lv.30 도달 전에 선택해야 합니다. (1차 선택 시 스탯 포인트 전액 초기화)")
+        elif unlocked_t1:
+            embed.set_footer(text="1차 전직은 Lv.30 도달 전에 선택해야 합니다.")
         for c in CLASSES:
             view.add_item(
                 discord.ui.Button(
@@ -849,7 +862,7 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
             "도박사": "모험가 상태로 정확히 777 피해 달성",
             "성자": "신성의 대리인 처치",
             "주술사": "흑마법사 체력 5% 미만 보스 처치",
-            "독왕": "사냥꾼 중독 상태 보스 처치",
+            "독왕": "사냥꾼 중독 100회 달성",
             "흉내쟁이": "Lv.30 무직 도달",
         }
         reason = reason_map.get(r["promotedTo"], "특수 조건 달성")
