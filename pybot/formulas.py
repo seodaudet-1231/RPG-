@@ -610,10 +610,25 @@ def apply_damage_with_mitigation(target: dict[str, Any], incoming_damage: int) -
     }
 
 
+def ensure_mimic_promotion(player: dict[str, Any]) -> bool:
+    """무직(모험가) Lv.30 도달 시 히든 직업 [흉내쟁이]로 승급한다."""
+    if player.get("classId") == STARTER_CLASS["id"] and int(player.get("level", 1)) >= 30:
+        player["classId"] = MIMIC_CLASS["id"]
+        player["advancementTier1"] = None
+        player["advancementTier2"] = None
+        player["advancementTier3"] = None
+        return True
+    return False
+
+
 def grant_exp(player: dict[str, Any], gained_exp: int) -> int:
     if player["level"] >= CURRENT_LEVEL_CAP:
         player["exp"] = 0
         player["expToNext"] = get_exp_to_next(player["level"])
+        if ensure_mimic_promotion(player):
+            d = compute_derived_stats(player)
+            player["hp"] = d["maxHp"]
+            player["stm"] = d["maxStm"]
         return 0
     player["exp"] += gained_exp
     levels_gained = 0
@@ -625,9 +640,8 @@ def grant_exp(player: dict[str, Any], gained_exp: int) -> int:
         levels_gained += 1
     if player["level"] >= CURRENT_LEVEL_CAP:
         player["exp"] = 0
-    if player.get("classId") == STARTER_CLASS["id"] and player["level"] >= 30:
-        player["classId"] = MIMIC_CLASS["id"]
-    if levels_gained > 0:
+    promoted = ensure_mimic_promotion(player)
+    if levels_gained > 0 or promoted:
         d = compute_derived_stats(player)
         player["hp"] = d["maxHp"]
         player["stm"] = d["maxStm"]

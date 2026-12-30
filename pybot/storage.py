@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .game_data import MAX_CHARACTER_SLOTS
+from .game_data import MAX_CHARACTER_SLOTS, MIMIC_CLASS, STARTER_CLASS
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PLAYERS_FILE = DATA_DIR / "players.json"
@@ -20,15 +20,29 @@ def _ensure_dir() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
+def _normalize_player(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    if raw.get("classId") == STARTER_CLASS["id"] and int(raw.get("level", 1)) >= 30:
+        raw["classId"] = MIMIC_CLASS["id"]
+        raw["advancementTier1"] = None
+        raw["advancementTier2"] = None
+        raw["advancementTier3"] = None
+    return raw
+
+
 def _normalize_account(raw: dict[str, Any]) -> dict[str, Any]:
     # 구버전 단일 캐릭터 JSON 자동 마이그레이션
     if "slots" in raw and isinstance(raw["slots"], list):
-        slots = [raw["slots"][i] if i < len(raw["slots"]) else None for i in range(MAX_CHARACTER_SLOTS)]
+        slots = [
+            _normalize_player(raw["slots"][i]) if i < len(raw["slots"]) else None
+            for i in range(MAX_CHARACTER_SLOTS)
+        ]
         active = raw.get("activeSlot", 0)
         if active not in (0, 1):
             active = 0
         return {"activeSlot": active, "slots": slots}
-    return {"activeSlot": 0, "slots": [raw, None]}
+    return {"activeSlot": 0, "slots": [_normalize_player(raw), None]}
 
 
 def load_data() -> None:

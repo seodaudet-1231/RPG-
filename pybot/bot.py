@@ -35,7 +35,13 @@ from .combat import (
     submit_party_action,
     submit_pvp_action,
 )
-from .formulas import compute_derived_stats, create_new_player, get_engraving_slot_count, reset_player_stats
+from .formulas import (
+    compute_derived_stats,
+    create_new_player,
+    ensure_mimic_promotion,
+    get_engraving_slot_count,
+    reset_player_stats,
+)
 from .game_data import (
     ADVANCEMENT_LEVELS,
     COLORS,
@@ -165,6 +171,11 @@ class FantasyRpgBot(discord.Client):
                 ephemeral=True,
             )
             return None
+        if ensure_mimic_promotion(p):
+            d = compute_derived_stats(p)
+            p["hp"] = d["maxHp"]
+            p["stm"] = d["maxStm"]
+            set_player(p)
         return p
 
     async def _update_shared_dungeon_msg(self, session: dict[str, Any], embed: discord.Embed, view: discord.ui.View | None) -> None:

@@ -1614,6 +1614,8 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
             prev_class = tp["classId"]
             gained = grant_exp(tp, total_exp)
             set_player(tp)
+            if prev_class != tp["classId"] and tp["classId"] == "mimic":
+                logs.append(f"★ Lv.30 무직 도달 — {tp['name']}이(가) 히든 직업 [흉내쟁이](으)로 전직했습니다!")
             if uid == session["ownerId"]:
                 owner_levels_gained = gained
                 if combatant and combatant.get("promotedTo"):
