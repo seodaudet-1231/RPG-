@@ -13,8 +13,11 @@ from .combat import get_selected_target
 from .formulas import (
     bar,
     compute_derived_stats,
+    format_bonus_dict,
     format_equip_bonuses,
     get_display_class_name,
+    get_engraving_slot_count,
+    get_player_engravings,
     get_unlocked_skills,
     resolve_turn_order,
 )
@@ -25,7 +28,11 @@ from .game_data import (
     CONSUMABLES,
     CURRENT_LEVEL_CAP,
     DUNGEONS,
+    ENGRAVING_LEVEL_STEP,
+    ENGRAVINGS,
+    EQUIP_SLOTS,
     EQUIPMENT,
+    MAX_ENGRAVING_SLOTS,
     MAX_LEVEL,
     MONSTERS,
     PARTY_BOT_NAMES,
@@ -35,7 +42,9 @@ from .game_data import (
     STAT_META,
     get_class_meta,
     get_dungeon_by_id,
+    get_engraving_by_id,
     get_equipment_by_id,
+    get_equipment_set_by_id,
 )
 
 
@@ -98,9 +107,17 @@ def build_status_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
     meta = get_class_meta(player["classId"])
     disp = get_display_class_name(player)
     eq_lines = []
-    for slot in ("weapon", "armor", "offhand", "accessory"):
+    for slot in EQUIP_SLOTS:
         item = get_equipment_by_id((player.get("equipped") or {}).get(slot))
-        eq_lines.append(f"**{SLOT_LABELS[slot]}**: {item['name'] + ' (' + item['rarity'] + ')' if item else '비어 있음'}")
+        if item:
+            set_tag = ""
+            if item.get("setId"):
+                sdef = get_equipment_set_by_id(item["setId"])
+                if sdef:
+                    set_tag = f" · [{sdef['name']} 세트]"
+            eq_lines.append(f"**{SLOT_LABELS[slot]}**: {item['name']} ({item['rarity']}){set_tag}")
+        else:
+            eq_lines.append(f"**{SLOT_LABELS[slot]}**: 비어 있음")
 
     is_capped = player["level"] >= CURRENT_LEVEL_CAP
     exp_line = (
@@ -125,10 +142,23 @@ def build_status_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
     embed.add_field(name="골드", value=f"{player['gold']} G", inline=True)
     embed.add_field(name="잔여 스탯", value=f"{player['statPoints']} pt", inline=True)
     rec = player["statsRecord"]
-    embed.add_field(name="전적", value=f"처치 {rec['monstersDefeated']} · 던전 {rec['dungeonsCleared']}", inline=True)
+    pvp_txt = f" · 대결 {rec.get('pvpWins', 0)}승 {rec.get('pvpLosses', 0)}패"
+    embed.add_field(name="전적", value=f"처치 {rec['monstersDefeated']} · 던전 {rec['dungeonsCleared']}{pvp_txt}", inline=True)
     embed.add_field(name="착용 장비", value="\n".join(eq_lines), inline=False)
 
-    embed.set_footer(text=f"현재 상한 Lv.{CURRENT_LEVEL_CAP} (최대 Lv.{MAX_LEVEL})")
+    if d.get("activeSets"):
+        set_lines = [
+            f"• **{st['name']}** ({st['count']}피스 · {st['tier']}세트 효과) — {format_bonus_dict(st['bonuses'])}"
+            for st in d["activeSets"]
+        ]
+        embed.add_field(name="세트 효과", value="\n".join(set_lines), inline=False)
+
+    engraved = get_player_engravings(player)
+    if engraved:
+        eng_txt = " · ".join(f"**{e['name']}**" for e in engraved)
+        embed.add_field(name=f"각인 ({len(engraved)}/{get_engraving_slot_count(player['level'])})", value=eng_txt, inline=False)
+
+    embed.set_footer(text=f"현재 상한 Lv.{CURRENT_LEVEL_CAP} (최대 Lv.{MAX_LEVEL}) · 각인 Lv.{ENGRAVING_LEVEL_STEP}마다 해금")
     return embed, None
 
 
@@ -207,14 +237,19 @@ def build_stats_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
 
 
 def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
+    d = compute_derived_stats(player)
     eq_lines = []
-    for s in ("weapon", "armor", "offhand", "accessory"):
+    for s in EQUIP_SLOTS:
         item = get_equipment_by_id((player.get("equipped") or {}).get(s))
-        eq_lines.append(
-            f"**{SLOT_LABELS[s]}**: {item['name']} [{item['rarity']}] — {format_equip_bonuses(item)}"
-            if item
-            else f"**{SLOT_LABELS[s]}**: 비어 있음"
-        )
+        if item:
+            s_tag = ""
+            if item.get("setId"):
+                sdef = get_equipment_set_by_id(item["setId"])
+                if sdef:
+                    s_tag = f" ({sdef['name']} 세트)"
+            eq_lines.append(f"**{SLOT_LABELS[s]}**: {item['name']} [{item['rarity']}]{s_tag} — {format_equip_bonuses(item)}")
+        else:
+            eq_lines.append(f"**{SLOT_LABELS[s]}**: 비어 있음")
 
     counts: dict[str, int] = {}
     for iid in player["inventory"]:
@@ -225,12 +260,16 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
     for iid in unique_ids[:15]:
         item = get_equipment_by_id(iid)
         if item:
-            inv_lines.append(f"• {item['name']} x{counts[iid]} ({SLOT_LABELS[item['slot']]} · Lv.{item['levelReq']}) — {format_equip_bonuses(item)}")
+            b_tag = " [보스전용]" if item.get("bossOnly") else ""
+            inv_lines.append(f"• {item['name']}{b_tag} x{counts[iid]} ({SLOT_LABELS[item['slot']]} · Lv.{item['levelReq']}) — {format_equip_bonuses(item)}")
 
     pot_lines = [f"• {c['name']}: {player['consumables'].get(c['id'], 0)}개" for c in CONSUMABLES]
 
     embed = discord.Embed(color=COLORS["primary"], title=f"{player['name']} — 장비 · 인벤토리")
     embed.add_field(name="착용 중인 장비", value="\n".join(eq_lines), inline=False)
+    if d.get("activeSets"):
+        set_lines = [f"• **{st['name']}** ({st['count']}피스 · {st['tier']}세트) — {format_bonus_dict(st['bonuses'])}" for st in d["activeSets"]]
+        embed.add_field(name="적용 중인 세트 효과", value="\n".join(set_lines), inline=False)
     embed.add_field(name=f"가방 ({len(player['inventory'])}개)", value="\n".join(inv_lines) or "보유 중인 여분 장비가 없습니다.", inline=False)
     embed.add_field(name="소비 아이템", value="\n".join(pot_lines), inline=False)
 
@@ -284,16 +323,26 @@ def build_shop_view(player: dict[str, Any], tab: str = "weapon") -> tuple[discor
     items = (
         CONSUMABLES
         if is_cons
-        else [e for e in EQUIPMENT if (e["slot"] in ("offhand", "accessory") if tab == "sub" else e["slot"] == tab)]
+        else [e for e in EQUIPMENT if not e.get("bossOnly") and e["slot"] == tab]
     )
+
+    def _shop_line(e: dict[str, Any]) -> str:
+        s_tag = ""
+        if e.get("setId"):
+            sdef = get_equipment_set_by_id(e["setId"])
+            if sdef:
+                s_tag = f" · [{sdef['name']} 세트]"
+        return f"• **{e['name']}** [{e['rarity']}] · Lv.{e['levelReq']}{s_tag} · **{e['price']} G**\n  └ {format_equip_bonuses(e)}"
+
     desc = (
         "\n".join(f"• **{c['name']}** ({c['price']} G) — {c['description']}" for c in items)
         if is_cons
-        else "\n".join(f"• **{e['name']}** [{e['rarity']}] · Lv.{e['levelReq']} · **{e['price']} G**\n  └ {format_equip_bonuses(e)}" for e in items)
+        else "\n".join(_shop_line(e) for e in items[:20])
     )
-    embed = discord.Embed(color=COLORS["warning"], title=f"상점 — 보유 골드 {player['gold']} G", description=desc)
+    embed = discord.Embed(color=COLORS["warning"], title=f"상점 — 보유 골드 {player['gold']} G", description=desc[:4000] or "판매 상품이 없습니다.")
+    embed.set_footer(text="몬스터 고유 장비(보스 전리품)는 상점에서 판매하지 않습니다.")
     view = _new_view()
-    for t_key, label in (("weapon", "무기"), ("armor", "갑옷"), ("sub", "방패·장신구"), ("consumable", "물약·소모품")):
+    for t_key, label in (("weapon", "무기"), ("helmet", "투구"), ("armor", "갑옷"), ("greaves", "각반"), ("boots", "신발")):
         view.add_item(
             discord.ui.Button(
                 custom_id=_cid(player["userId"], "shop_tab", t_key),
@@ -303,20 +352,29 @@ def build_shop_view(player: dict[str, Any], tab: str = "weapon") -> tuple[discor
             )
         )
     view.add_item(
-        discord.ui.Select(
-            custom_id=_cid(player["userId"], "buy_cons" if is_cons else "buy_equip"),
-            placeholder="구매할 물약 선택" if is_cons else "구매할 장비 선택",
+        discord.ui.Button(
+            custom_id=_cid(player["userId"], "shop_tab", "consumable"),
+            label="물약·소모품",
+            style=discord.ButtonStyle.primary if tab == "consumable" else discord.ButtonStyle.secondary,
             row=1,
-            options=[
-                discord.SelectOption(
-                    label=f"{i['name']} — {i['price']} G"[:100],
-                    value=i["id"],
-                    description=(i["description"] if is_cons else f"Lv.{i['levelReq']} · {format_equip_bonuses(i)}")[:100],
-                )
-                for i in items[:25]
-            ],
         )
     )
+    if items:
+        view.add_item(
+            discord.ui.Select(
+                custom_id=_cid(player["userId"], "buy_cons" if is_cons else "buy_equip"),
+                placeholder="구매할 물약 선택" if is_cons else "구매할 장비 선택",
+                row=2,
+                options=[
+                    discord.SelectOption(
+                        label=f"{i['name']} — {i['price']} G"[:100],
+                        value=i["id"],
+                        description=(i["description"] if is_cons else f"Lv.{i['levelReq']} · {format_equip_bonuses(i)}")[:100],
+                    )
+                    for i in items[:25]
+                ],
+            )
+        )
     return embed, view
 
 
@@ -573,6 +631,7 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
     for a in session["allies"]:
         tags = [
             "방어" if a.get("guardTurns", 0) > 0 else None,
+            "패링" if a.get("parryTurns", 0) > 0 else None,
             "도발" if a.get("tauntTurns", 0) > 0 else None,
             "스턴" if a.get("stunTurns", 0) > 0 else None,
             f"화상{a['burnTurns']}T" if a.get("burnTurns", 0) > 0 else None,
@@ -774,7 +833,260 @@ def build_leaderboard_view(all_players: list[dict[str, Any]]) -> tuple[discord.E
 def build_help_embed() -> discord.Embed:
     embed = discord.Embed(color=COLORS["primary"], title="FANTASY — 명령어 안내")
     embed.add_field(name="계정 · 기본", value="`/시작` 모험가 생성 (슬롯 1~2)\n`/슬롯` 캐릭터 슬롯 전환\n`/상태` · `/휴식` · `/출석`", inline=True)
-    embed.add_field(name="성장 · 장비", value="`/스탯` 6종 스탯 분배\n`/장비` 장착·판매·물약\n`/상점` 장비·물약 구매", inline=True)
-    embed.add_field(name="직업 · 전투", value="`/직업` · `/스킬` · `/전직`\n`/사냥` (Lv.1~20 몬스터)\n`/던전` (최대 4인) · `/랭킹`", inline=False)
-    embed.set_footer(text=f"계정당 2슬롯 · 4대 기본 직업 · 최대 Lv.{MAX_LEVEL} (현재 상한 Lv.{CURRENT_LEVEL_CAP})")
+    embed.add_field(name="성장 · 장비", value="`/스탯` 6종 스탯 분배\n`/장비` 5부위 장착·세트·판매\n`/상점` 장비·물약 구매 · `/각인`", inline=True)
+    embed.add_field(name="직업 · 전투 · 유저", value="`/직업` · `/스킬` · `/전직`\n`/사냥` (Lv.1~30) · `/던전` (4인)\n`/대결` (PvP) · `/거래` (차이 10 미만) · `/랭킹`", inline=False)
+    embed.set_footer(text=f"계정당 2슬롯 · 최대 Lv.{MAX_LEVEL} (현재 상한 Lv.{CURRENT_LEVEL_CAP}) · 각인 Lv.{ENGRAVING_LEVEL_STEP}마다 해금")
+    return embed
+
+
+# ── 각인 UI ────────────────────────────────────────────────────────────
+
+def build_engravings_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
+    max_slots = get_engraving_slot_count(player["level"])
+    engraved_ids = list(player.get("engravings") or [])
+    engraved = get_player_engravings(player)
+
+    lines = []
+    for i in range(MAX_ENGRAVING_SLOTS):
+        req_lv = (i + 1) * ENGRAVING_LEVEL_STEP
+        if i < len(engraved):
+            e = engraved[i]
+            lines.append(f"`{i + 1}.` **{e['name']}** [{e['category']}] — {e['description']}")
+        elif i < max_slots:
+            lines.append(f"`{i + 1}.` *(빈 슬롯 — 아래에서 영구 각인 가능)*")
+        else:
+            lines.append(f"`{i + 1}.` 🔒 Lv.{req_lv} 해금")
+
+    embed = discord.Embed(
+        color=COLORS["primary"],
+        title=f"{player['name']} — 영구 각인 ({len(engraved)}/{max_slots})",
+        description="\n".join(lines),
+    )
+    embed.set_footer(text=f"각인은 {ENGRAVING_LEVEL_STEP}레벨마다 1칸씩 해금되며 새긴 뒤 영구적으로 유지됩니다.")
+
+    view = _new_view()
+    remaining_choices = [e for e in ENGRAVINGS if e["id"] not in engraved_ids]
+    if len(engraved_ids) < max_slots and remaining_choices:
+        view.add_item(
+            discord.ui.Select(
+                custom_id=_cid(player["userId"], "eng_pick"),
+                placeholder="영구 각인할 특성 선택 (선택 후 확정 버튼 필요)",
+                options=[
+                    discord.SelectOption(
+                        label=f"[{e['category']}] {e['name']}"[:100],
+                        value=e["id"],
+                        description=e["description"][:100],
+                    )
+                    for e in remaining_choices[:25]
+                ],
+            )
+        )
+    return embed, view
+
+
+def build_engraving_confirm_view(player: dict[str, Any], engraving_id: str) -> tuple[discord.Embed, discord.ui.View]:
+    e = get_engraving_by_id(engraving_id)
+    assert e is not None
+    embed = discord.Embed(
+        color=COLORS["warning"],
+        title=f"각인 확정 — {e['name']}",
+        description=(
+            f"**분류**: {e['category']}\n"
+            f"**효과**: {e['description']}\n\n"
+            "⚠️ 각인은 한 번 새기면 **영구적으로 변경·삭제할 수 없습니다.** 정말 새기시겠습니까?"
+        ),
+    )
+    view = _new_view()
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(player["userId"], "eng_confirm", engraving_id),
+            label=f"{e['name']} 영구 각인",
+            style=discord.ButtonStyle.danger,
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(player["userId"], "eng_cancel"),
+            label="취소",
+            style=discord.ButtonStyle.secondary,
+        )
+    )
+    return embed, view
+
+
+# ── PvP UI ─────────────────────────────────────────────────────────────
+
+def build_pvp_invite_view(invite: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
+    embed = discord.Embed(
+        color=COLORS["danger"],
+        title="PvP 1:1 결투 신청",
+        description=(
+            f"**{invite['challengerName']}** (Lv.{invite['challengerLevel']}) → "
+            f"**{invite['targetName']}** (Lv.{invite['targetLevel']})\n\n"
+            "실제 체력·기력·물약은 소모되지 않으며 승패 전적만 기록됩니다."
+        ),
+    )
+    view = _new_view()
+    view.add_item(discord.ui.Button(custom_id=f"pvp:{invite['id']}:accept", label="수락", style=discord.ButtonStyle.success))
+    view.add_item(discord.ui.Button(custom_id=f"pvp:{invite['id']}:decline", label="거절", style=discord.ButtonStyle.secondary))
+    return embed, view
+
+
+def _unit_tags_str(u: dict[str, Any]) -> str:
+    tags = [
+        "방어" if u.get("guardTurns", 0) > 0 else None,
+        "패링" if u.get("parryTurns", 0) > 0 else None,
+        "스턴" if u.get("stunTurns", 0) > 0 else None,
+        f"화상{u['burnTurns']}T" if u.get("burnTurns", 0) > 0 else None,
+        f"빙결{u['freezeTurns']}T" if u.get("freezeTurns", 0) > 0 else None,
+        f"마비{u['paralyzeTurns']}T" if u.get("paralyzeTurns", 0) > 0 else None,
+        f"중독{u['poisonTurns']}T" if u.get("poisonTurns", 0) > 0 else None,
+        f"방깎-{u['defDownPct']}%" if u.get("defDownTurns", 0) > 0 else None,
+        f"공깎-{u['atkDownPct']}%" if u.get("atkDownTurns", 0) > 0 else None,
+        f"버프{u['buffTurns']}T" if u.get("buffTurns", 0) > 0 else None,
+    ]
+    return " · ".join(t for t in tags if t)
+
+
+def build_pvp_combat_view(session: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
+    f1, f2 = session["fighters"]
+    embed = discord.Embed(
+        color=COLORS["danger"],
+        title=f"PvP 결투 · 턴 {session['turn']}",
+        description=f"**{f1['name']}** vs **{f2['name']}**",
+    )
+    for f in (f1, f2):
+        ready = " [선택완료]" if session["pendingActions"].get(f["userId"]) else " [대기중]"
+        tstr = _unit_tags_str(f)
+        sh = f" [+{f['shield']}]" if f.get("shield", 0) > 0 else ""
+        embed.add_field(
+            name=f"{f['name']}{sh}{ready}",
+            value=(
+                f"HP {bar(f['hp'], f['maxHp'], 8)} {f['hp']}/{f['maxHp']}\n"
+                f"기력 {f['stm']}/{f['maxStm']}"
+                + (f"\n[{tstr}]" if tstr else "")
+            ),
+            inline=True,
+        )
+    embed.add_field(name="최근 로그", value="```\n" + "\n".join(session["logs"][-8:]) + "\n```", inline=False)
+    view = _new_view()
+    view.add_item(discord.ui.Button(custom_id=f"pvpc:{session['id']}:open", label="내 행동 선택", style=discord.ButtonStyle.primary))
+    view.add_item(discord.ui.Button(custom_id=f"pvpc:{session['id']}:forfeit", label="기권", style=discord.ButtonStyle.danger))
+    return embed, view
+
+
+def build_pvp_action_picker_view(session: dict[str, Any], fighter: dict[str, Any]) -> discord.ui.View:
+    view = _new_view()
+    prefix = f"pvpc:{session['id']}:act:"
+    view.add_item(discord.ui.Button(custom_id=f"{prefix}attack", label="기본 공격 (+6)", style=discord.ButtonStyle.primary, row=0))
+    view.add_item(discord.ui.Button(custom_id=f"{prefix}guard", label="방어 (-40%·+12)", style=discord.ButtonStyle.secondary, row=0))
+    for i, sk in enumerate((fighter.get("skills") or [])[:6]):
+        row = 0 if i < 3 else 1
+        cd = fighter["cooldowns"].get(sk["id"], 0)
+        stm_cost = sk.get("stmCost", 0)
+        disabled = bool(sk.get("disabled")) or cd > 0 or fighter["stm"] < stm_cost
+        label = sk["name"]
+        if cd > 0:
+            label += f" ({cd}T)"
+        elif stm_cost > 0:
+            label += f" ({stm_cost})"
+        view.add_item(discord.ui.Button(custom_id=f"{prefix}skill_{sk['id']}", label=label[:80], style=discord.ButtonStyle.secondary, disabled=disabled, row=row))
+    return view
+
+
+def build_pvp_result_view(result: dict[str, Any]) -> tuple[discord.Embed, None]:
+    if result["status"] == "draw":
+        return discord.Embed(
+            color=COLORS["neutral"],
+            title="PvP 결투 무승부",
+            description="```\n" + "\n".join(result["logs"][-6:]) + "\n```",
+        ), None
+    w = result["winner"]
+    l = result["loser"]
+    return discord.Embed(
+        color=COLORS["success"],
+        title=f"PvP 결투 종료 — {w['name']} 승리!",
+        description=f"패배: **{l['name']}**\n```\n" + "\n".join(result["logs"][-6:]) + "\n```",
+    ), None
+
+
+# ── 거래 UI ────────────────────────────────────────────────────────────
+
+def build_trade_invite_view(trade: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
+    embed = discord.Embed(
+        color=COLORS["warning"],
+        title="거래 요청",
+        description=f"**{trade['nameA']}** 님이 **{trade['nameB']}** 님에게 거래를 요청했습니다.",
+    )
+    view = _new_view()
+    view.add_item(discord.ui.Button(custom_id=f"trd:{trade['id']}:accept", label="수락", style=discord.ButtonStyle.success))
+    view.add_item(discord.ui.Button(custom_id=f"trd:{trade['id']}:cancel", label="거절", style=discord.ButtonStyle.secondary))
+    return embed, view
+
+
+def _format_offer(offer: dict[str, Any]) -> str:
+    lines = [f"골드: **{offer['gold']} G**"]
+    if offer["items"]:
+        counts: dict[str, int] = {}
+        for iid in offer["items"]:
+            counts[iid] = counts.get(iid, 0) + 1
+        for iid, cnt in counts.items():
+            it = get_equipment_by_id(iid)
+            lines.append(f"• {it['name'] if it else iid} x{cnt}")
+    else:
+        lines.append("장비: 없음")
+    return "\n".join(lines)
+
+
+def build_trade_view(trade: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
+    ua, ub = trade["userA"], trade["userB"]
+    ca = " [확인완료]" if trade["confirmed"][ua] else ""
+    cb = " [확인완료]" if trade["confirmed"][ub] else ""
+    embed = discord.Embed(
+        color=COLORS["warning"],
+        title=f"거래 진행 중 — {trade['nameA']} ↔ {trade['nameB']}",
+        description="양측 모두 **[거래 확인]**을 누르면 교환이 완료됩니다. 조건이 변경되면 확인이 초기화됩니다.",
+    )
+    embed.add_field(name=f"{trade['nameA']}{ca}", value=_format_offer(trade["offers"][ua]), inline=True)
+    embed.add_field(name=f"{trade['nameB']}{cb}", value=_format_offer(trade["offers"][ub]), inline=True)
+    view = _new_view()
+    view.add_item(discord.ui.Button(custom_id=f"trd:{trade['id']}:open_edit", label="내 제안 설정", style=discord.ButtonStyle.primary))
+    view.add_item(discord.ui.Button(custom_id=f"trd:{trade['id']}:confirm", label="거래 확인", style=discord.ButtonStyle.success))
+    view.add_item(discord.ui.Button(custom_id=f"trd:{trade['id']}:cancel", label="거래 취소", style=discord.ButtonStyle.danger))
+    return embed, view
+
+
+def build_trade_editor_view(trade: dict[str, Any], player: dict[str, Any]) -> tuple[str, discord.ui.View]:
+    uid = str(player["userId"])
+    offer = trade["offers"][uid]
+    view = _new_view()
+    # row 0: 골드 조정
+    for delta, label in ((100, "+100G"), (500, "+500G"), (1000, "+1000G"), (-100, "-100G")):
+        view.add_item(discord.ui.Button(custom_id=f"trd:{trade['id']}:gold:{delta}", label=label, style=discord.ButtonStyle.secondary, row=0))
+    view.add_item(discord.ui.Button(custom_id=f"trd:{trade['id']}:clear", label="초기화", style=discord.ButtonStyle.danger, row=0))
+
+    # row 1: 보유 장비 추가
+    counts: dict[str, int] = {}
+    for iid in player["inventory"]:
+        counts[iid] = counts.get(iid, 0) + 1
+    opts = []
+    for iid, cnt in list(counts.items())[:25]:
+        rem = cnt - offer["items"].count(iid)
+        if rem <= 0:
+            continue
+        it = get_equipment_by_id(iid)
+        if it:
+            opts.append(discord.SelectOption(label=f"{it['name']} (남음 {rem})"[:100], value=iid, description=f"{SLOT_LABELS[it['slot']]} · Lv.{it['levelReq']}"[:100]))
+    if opts:
+        view.add_item(discord.ui.Select(custom_id=f"trd:{trade['id']}:add_item", placeholder="올릴 장비 선택 (최대 5개)", options=opts, row=1))
+
+    summary = f"**현재 내 제안** (보유 골드 {player['gold']} G)\n{_format_offer(offer)}"
+    return summary, view
+
+
+def build_trade_done_embed(trade: dict[str, Any]) -> discord.Embed:
+    ua, ub = trade["userA"], trade["userB"]
+    embed = discord.Embed(color=COLORS["success"], title="거래 완료!", description=f"**{trade['nameA']}** ↔ **{trade['nameB']}** 교환이 완료되었습니다.")
+    embed.add_field(name=f"{trade['nameA']} → 지급", value=_format_offer(trade["offers"][ua]), inline=True)
+    embed.add_field(name=f"{trade['nameB']} → 지급", value=_format_offer(trade["offers"][ub]), inline=True)
     return embed

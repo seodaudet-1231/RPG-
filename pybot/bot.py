@@ -11,29 +11,37 @@ import discord
 from discord import app_commands
 
 from .combat import (
+    accept_pvp_invite,
     clear_active_combat,
     create_party_room,
+    create_pvp_invite,
     create_solo_combat,
     cycle_combat_target,
+    decline_pvp_invite,
     delete_party_room,
     fill_party_with_ai,
     flee_session,
+    forfeit_pvp_session,
     get_active_combat,
     get_party_room,
+    get_pvp_session,
     get_session_by_id,
     join_party_room,
     leave_party_room,
     resolve_combat_round,
+    resolve_pvp_round,
     start_dungeon_combat,
     step_combat_turn,
     submit_party_action,
+    submit_pvp_action,
 )
-from .formulas import compute_derived_stats, create_new_player
+from .formulas import compute_derived_stats, create_new_player, get_engraving_slot_count
 from .game_data import (
     ADVANCEMENT_LEVELS,
     COLORS,
     DAILY_COOLDOWN_MS,
     DUNGEONS,
+    EQUIP_SLOTS,
     MAX_CHARACTER_SLOTS,
     MONSTERS,
     START_STAT_POINTS,
@@ -43,6 +51,7 @@ from .game_data import (
     find_advancement_node,
     get_class_meta,
     get_consumable_by_id,
+    get_engraving_by_id,
     get_equipment_by_id,
 )
 from .storage import (
@@ -56,17 +65,33 @@ from .storage import (
     set_player_in_slot,
     switch_active_slot,
 )
+from .trade import (
+    accept_trade,
+    add_trade_item,
+    adjust_trade_gold,
+    cancel_trade,
+    clear_trade_offer,
+    confirm_trade,
+    create_trade,
+    get_trade,
+)
 from .ui import (
     build_advancement_view,
     build_classes_view,
     build_combat_view,
     build_dungeon_lobby_view,
     build_dungeon_picker_view,
+    build_engraving_confirm_view,
+    build_engravings_view,
     build_equip_view,
     build_help_embed,
     build_hunt_picker_view,
     build_leaderboard_view,
     build_party_action_picker_view,
+    build_pvp_action_picker_view,
+    build_pvp_combat_view,
+    build_pvp_invite_view,
+    build_pvp_result_view,
     build_rest_embed,
     build_result_view,
     build_shop_view,
@@ -74,6 +99,10 @@ from .ui import (
     build_slot_view,
     build_stats_view,
     build_status_view,
+    build_trade_done_embed,
+    build_trade_editor_view,
+    build_trade_invite_view,
+    build_trade_view,
 )
 
 
@@ -145,7 +174,178 @@ class FantasyRpgBot(discord.Client):
             msg = await channel.fetch_message(int(msg_id))
             await msg.edit(embed=embed, view=view)
         except Exception as err:
-            print(f"[party] 공유 던전 메시지 갱신 실패: {err}")
+            print(f"[shared] 공유 메시지 갱신 실패: {err}")
+
+    async def _handle_pvp_invite_button(self, interaction: discord.Interaction, custom_id: str) -> None:
+        parts = custom_id.split(":")
+        if len(parts) < 3:
+            await interaction.response.send_message("올바르지 않은 버튼입니다.", ephemeral=True)
+            return
+        inv_id, action = parts[1], parts[2]
+        if action == "decline":
+            decline_pvp_invite(inv_id)
+            await interaction.response.edit_message(
+                embed=discord.Embed(color=COLORS["neutral"], title="대결 취소", description="결투 신청이 거절되었거나 취소되었습니다."),
+                view=None,
+            )
+            return
+        if action == "accept":
+            session, err = accept_pvp_invite(inv_id, interaction.user.id)
+            if err or not session:
+                await interaction.response.send_message(err or "대결을 시작할 수 없습니다.", ephemeral=True)
+                return
+            session["channelId"] = interaction.channel_id
+            session["messageId"] = interaction.message.id if interaction.message else None
+            embed, view = build_pvp_combat_view(session)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+    async def _handle_pvp_combat_button(self, interaction: discord.Interaction, custom_id: str) -> None:
+        parts = custom_id.split(":")
+        if len(parts) < 3:
+            await interaction.response.send_message("올바르지 않은 버튼입니다.", ephemeral=True)
+            return
+        session_id, action = parts[1], parts[2]
+        param = ":".join(parts[3:])
+        session = get_pvp_session(session_id)
+        if not session:
+            await interaction.response.send_message("종료되었거나 만료된 결투입니다.", ephemeral=True)
+            return
+        fighter = next((f for f in session["fighters"] if f["userId"] == str(interaction.user.id)), None)
+        if not fighter:
+            await interaction.response.send_message("이 결투의 참여자만 조작할 수 있습니다.", ephemeral=True)
+            return
+
+        if action == "open":
+            view = build_pvp_action_picker_view(session, fighter)
+            await interaction.response.send_message(
+                f"**{fighter['name']}** — 이번 턴 행동을 선택하세요. (HP {fighter['hp']}/{fighter['maxHp']} · 기력 {fighter['stm']}/{fighter['maxStm']})",
+                view=view,
+                ephemeral=True,
+            )
+            return
+
+        if action == "forfeit":
+            res = forfeit_pvp_session(session, interaction.user.id)
+            embed, view = build_pvp_result_view(res)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "act":
+            sub = submit_pvp_action(session, interaction.user.id, param)
+            if sub["error"]:
+                await interaction.response.send_message(sub["error"], ephemeral=True)
+                return
+            if sub["allReady"]:
+                res = resolve_pvp_round(session)
+                embed, view = build_pvp_combat_view(session) if res["status"] == "continue" else build_pvp_result_view(res)
+                await interaction.response.edit_message(content="양측 선택 완료! 이번 턴이 진행되었습니다.", view=None)
+                await self._update_shared_dungeon_msg(session, embed, view)
+                return
+            await interaction.response.edit_message(content="행동 선택 완료! 상대를 기다리는 중입니다.", view=None)
+            embed, view = build_pvp_combat_view(session)
+            await self._update_shared_dungeon_msg(session, embed, view)
+            return
+
+    async def _handle_trade_button(self, interaction: discord.Interaction, custom_id: str) -> None:
+        parts = custom_id.split(":")
+        if len(parts) < 3:
+            await interaction.response.send_message("올바르지 않은 버튼입니다.", ephemeral=True)
+            return
+        trade_id, action = parts[1], parts[2]
+        param = ":".join(parts[3:])
+        values = interaction.data.get("values") or [] if interaction.data else []
+        trade = get_trade(trade_id)
+        if not trade:
+            await interaction.response.send_message("만료되었거나 종료된 거래입니다.", ephemeral=True)
+            return
+        uid = str(interaction.user.id)
+        if uid not in (trade["userA"], trade["userB"]):
+            await interaction.response.send_message("이 거래의 참여자만 조작할 수 있습니다.", ephemeral=True)
+            return
+
+        if action == "cancel":
+            cancel_trade(trade_id)
+            embed = discord.Embed(color=COLORS["neutral"], title="거래 취소", description="거래가 취소되었습니다.")
+            if trade["status"] == "pending" or (interaction.message and interaction.message.id == trade.get("messageId")):
+                await interaction.response.edit_message(embed=embed, view=None)
+            else:
+                await interaction.response.send_message("거래를 취소했습니다.", ephemeral=True)
+                await self._update_shared_dungeon_msg(trade, embed, None)
+            return
+
+        if action == "accept":
+            acc_trade, err = accept_trade(trade_id, uid)
+            if err or not acc_trade:
+                await interaction.response.send_message(err or "거래를 수락할 수 없습니다.", ephemeral=True)
+                return
+            acc_trade["channelId"] = interaction.channel_id
+            acc_trade["messageId"] = interaction.message.id if interaction.message else None
+            embed, view = build_trade_view(acc_trade)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if trade["status"] != "active":
+            await interaction.response.send_message("아직 수락되지 않은 거래입니다.", ephemeral=True)
+            return
+
+        player = get_player(uid)
+        if not player:
+            await interaction.response.send_message("캐릭터를 찾을 수 없습니다.", ephemeral=True)
+            return
+
+        if action == "open_edit":
+            summary, view = build_trade_editor_view(trade, player)
+            await interaction.response.send_message(summary, view=view, ephemeral=True)
+            return
+
+        if action == "gold":
+            err = adjust_trade_gold(trade, uid, int(param))
+            if err:
+                await interaction.response.send_message(err, ephemeral=True)
+                return
+            summary, view = build_trade_editor_view(trade, player)
+            await interaction.response.edit_message(content=summary, view=view)
+            embed, main_view = build_trade_view(trade)
+            await self._update_shared_dungeon_msg(trade, embed, main_view)
+            return
+
+        if action == "clear":
+            err = clear_trade_offer(trade, uid)
+            if err:
+                await interaction.response.send_message(err, ephemeral=True)
+                return
+            summary, view = build_trade_editor_view(trade, player)
+            await interaction.response.edit_message(content=summary, view=view)
+            embed, main_view = build_trade_view(trade)
+            await self._update_shared_dungeon_msg(trade, embed, main_view)
+            return
+
+        if action == "add_item" and values:
+            err = add_trade_item(trade, uid, values[0])
+            if err:
+                await interaction.response.send_message(err, ephemeral=True)
+                return
+            summary, view = build_trade_editor_view(trade, player)
+            await interaction.response.edit_message(content=summary, view=view)
+            embed, main_view = build_trade_view(trade)
+            await self._update_shared_dungeon_msg(trade, embed, main_view)
+            return
+
+        if action == "confirm":
+            done, err = confirm_trade(trade, uid)
+            if err:
+                await interaction.response.send_message(err, ephemeral=True)
+                if get_trade(trade_id):
+                    embed, main_view = build_trade_view(trade)
+                    await self._update_shared_dungeon_msg(trade, embed, main_view)
+                return
+            if done:
+                await interaction.response.edit_message(embed=build_trade_done_embed(trade), view=None)
+                return
+            embed, main_view = build_trade_view(trade)
+            await interaction.response.edit_message(**_edit_kwargs(embed, main_view))
+            return
 
     async def _handle_party_button(self, interaction: discord.Interaction, custom_id: str) -> None:
         _, room_id, action = custom_id.split(":", 2)
@@ -396,7 +596,7 @@ class FantasyRpgBot(discord.Client):
             return
 
         if action == "unequip_all":
-            for s in ("weapon", "armor", "offhand", "accessory"):
+            for s in EQUIP_SLOTS:
                 if player["equipped"].get(s):
                     player["inventory"].append(player["equipped"][s])
                     player["equipped"][s] = None
@@ -428,8 +628,8 @@ class FantasyRpgBot(discord.Client):
 
         if action == "buy_equip" and values:
             item = get_equipment_by_id(values[0])
-            if not item:
-                await interaction.response.send_message("없는 상품입니다.", ephemeral=True)
+            if not item or item.get("bossOnly"):
+                await interaction.response.send_message("상점에서 구매할 수 없는 장비입니다. (보스 드롭 전용)", ephemeral=True)
                 return
             if player["gold"] < item["price"]:
                 await interaction.response.send_message(f"골드가 부족합니다. ({player['gold']}/{item['price']} G)", ephemeral=True)
@@ -437,8 +637,7 @@ class FantasyRpgBot(discord.Client):
             player["gold"] -= item["price"]
             player["inventory"].append(item["id"])
             set_player(player)
-            tab = "sub" if item["slot"] in ("offhand", "accessory") else item["slot"]
-            embed, view = build_shop_view(player, tab)
+            embed, view = build_shop_view(player, item["slot"])
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
@@ -490,7 +689,7 @@ class FantasyRpgBot(discord.Client):
             player["advancementTier3"] = None
             eq = meta.get("starterEquipmentIds") or {}
             default_gear = {"w_wooden_club", "a_linen_tunic"}
-            for slot in ("weapon", "armor", "offhand"):
+            for slot in ("weapon", "armor", "greaves"):
                 starter_id = eq.get(slot)
                 if not starter_id:
                     continue
@@ -578,6 +777,50 @@ class FantasyRpgBot(discord.Client):
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
+        if action == "eng_pick" and values:
+            eid = values[0]
+            eng = get_engraving_by_id(eid)
+            if not eng:
+                await interaction.response.send_message("존재하지 않는 각인입니다.", ephemeral=True)
+                return
+            cur_list = list(player.get("engravings") or [])
+            if eid in cur_list:
+                await interaction.response.send_message("이미 새긴 각인입니다.", ephemeral=True)
+                return
+            if len(cur_list) >= get_engraving_slot_count(player["level"]):
+                await interaction.response.send_message("사용 가능한 각인 슬롯이 없습니다.", ephemeral=True)
+                return
+            embed, view = build_engraving_confirm_view(player, eid)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "eng_cancel":
+            embed, view = build_engravings_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "eng_confirm":
+            eid = param
+            eng = get_engraving_by_id(eid)
+            if not eng:
+                await interaction.response.send_message("존재하지 않는 각인입니다.", ephemeral=True)
+                return
+            cur_list = player.setdefault("engravings", [])
+            if eid in cur_list:
+                await interaction.response.send_message("이미 새긴 각인입니다.", ephemeral=True)
+                return
+            if len(cur_list) >= get_engraving_slot_count(player["level"]):
+                await interaction.response.send_message("사용 가능한 각인 슬롯이 없습니다.", ephemeral=True)
+                return
+            cur_list.append(eid)
+            d = compute_derived_stats(player)
+            player["hp"] = min(d["maxHp"], player["hp"])
+            player["stm"] = min(d["maxStm"], player["stm"])
+            set_player(player)
+            embed, view = build_engravings_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
         await interaction.response.send_message("이미 만료되었거나 지원하지 않는 버튼입니다.", ephemeral=True)
 
     async def on_interaction(self, interaction: discord.Interaction) -> None:
@@ -591,9 +834,15 @@ class FantasyRpgBot(discord.Client):
                 await self._handle_party_combat_button(interaction, custom_id)
             elif custom_id.startswith("pt:"):
                 await self._handle_party_button(interaction, custom_id)
+            elif custom_id.startswith("pvpc:"):
+                await self._handle_pvp_combat_button(interaction, custom_id)
+            elif custom_id.startswith("pvp:"):
+                await self._handle_pvp_invite_button(interaction, custom_id)
+            elif custom_id.startswith("trd:"):
+                await self._handle_trade_button(interaction, custom_id)
             elif custom_id.startswith("rpg:"):
                 await self._handle_rpg_component(interaction, custom_id)
-            if custom_id.startswith(("ptc:", "pt:", "rpg:")) and not interaction.response.is_done():
+            if custom_id.startswith(("ptc:", "pt:", "pvpc:", "pvp:", "trd:", "rpg:")) and not interaction.response.is_done():
                 await interaction.response.send_message("요청을 처리하지 못했습니다. 명령어를 다시 입력해 주세요.", ephemeral=True)
         except Exception as err:
             print(f"[on_interaction] 오류 ({custom_id}): {err}")
@@ -727,7 +976,7 @@ class FantasyRpgBot(discord.Client):
                 embed, view = build_advancement_view(p)
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
-        @self.tree.command(name="사냥", description="Lv.1~20 몬스터 사냥")
+        @self.tree.command(name="사냥", description="Lv.1~30 몬스터 사냥")
         @app_commands.choices(
             몬스터=[app_commands.Choice(name=f"{m['name']} ({m['levelRange']})", value=m["id"]) for m in MONSTERS]
         )
@@ -803,3 +1052,50 @@ class FantasyRpgBot(discord.Client):
         async def cmd_rank(interaction: discord.Interaction) -> None:
             embed, view = build_leaderboard_view(get_all_players())
             await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="각인", description="15레벨마다 해금되는 영구 각인 관리")
+        async def cmd_engrave(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if p:
+                embed, view = build_engravings_view(p)
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="대결", description="다른 유저와 1:1 턴제 PvP 결투")
+        @app_commands.describe(상대="대결할 유저")
+        async def cmd_pvp(interaction: discord.Interaction, 상대: discord.Member) -> None:
+            p = await self._require_player(interaction)
+            if not p:
+                return
+            if 상대.bot:
+                await interaction.response.send_message("봇과는 대결할 수 없습니다.", ephemeral=True)
+                return
+            target = get_player(상대.id)
+            if not target:
+                await interaction.response.send_message("상대방이 아직 캐릭터를 생성하지 않았습니다.", ephemeral=True)
+                return
+            invite, err = create_pvp_invite(p, target)
+            if err or not invite:
+                await interaction.response.send_message(err or "대결을 신청할 수 없습니다.", ephemeral=True)
+                return
+            embed, view = build_pvp_invite_view(invite)
+            await interaction.response.send_message(content=f"{상대.mention}", **_send_kwargs(embed, view))
+
+        @self.tree.command(name="거래", description="다른 유저와 장비/골드 거래 (레벨 차이 10 이상 불가)")
+        @app_commands.describe(상대="거래할 유저")
+        async def cmd_trade(interaction: discord.Interaction, 상대: discord.Member) -> None:
+            p = await self._require_player(interaction)
+            if not p:
+                return
+            if 상대.bot:
+                await interaction.response.send_message("봇과는 거래할 수 없습니다.", ephemeral=True)
+                return
+            target = get_player(상대.id)
+            if not target:
+                await interaction.response.send_message("상대방이 아직 캐릭터를 생성하지 않았습니다.", ephemeral=True)
+                return
+            trade, err = create_trade(p, target)
+            if err or not trade:
+                await interaction.response.send_message(err or "거래를 요청할 수 없습니다.", ephemeral=True)
+                return
+            embed, view = build_trade_invite_view(trade)
+            await interaction.response.send_message(content=f"{상대.mention}", **_send_kwargs(embed, view))

@@ -9,6 +9,9 @@ from typing import Any
 from .game_data import (
     CURRENT_LEVEL_CAP,
     DEFENSE_CURVE_CONSTANT,
+    ENGRAVING_LEVEL_STEP,
+    EQUIP_SLOTS,
+    MAX_ENGRAVING_SLOTS,
     MIMIC_CLASS,
     PARTY_BOT_NAMES,
     START_STAT_POINTS,
@@ -16,7 +19,9 @@ from .game_data import (
     STARTER_CLASS,
     find_advancement_node,
     get_class_meta,
+    get_engraving_by_id,
     get_equipment_by_id,
+    get_equipment_set_by_id,
     get_monster_by_id,
 )
 
@@ -92,6 +97,111 @@ def get_unlocked_skills(player_or_class_id: dict[str, Any] | str, level: int = 1
     return list(cls["skills"])[:3]
 
 
+def get_engraving_slot_count(level: int) -> int:
+    return min(MAX_ENGRAVING_SLOTS, max(0, int(level) // ENGRAVING_LEVEL_STEP))
+
+
+def get_player_engravings(player: dict[str, Any]) -> list[dict[str, Any]]:
+    res = []
+    for eid in (player.get("engravings") or []):
+        e = get_engraving_by_id(eid)
+        if e:
+            res.append(e)
+    return res
+
+
+def get_engraving_effects(player: dict[str, Any]) -> dict[str, Any]:
+    agg: dict[str, Any] = {
+        "maxHpPct": 0.0,
+        "maxStmPct": 0.0,
+        "defPct": 0.0,
+        "physPowerPct": 0.0,
+        "magPowerPct": 0.0,
+        "agi": 0,
+        "critChance": 0.0,
+        "critDamage": 0.0,
+        "burnProcChance": 0.0,
+        "freezeProcChance": 0.0,
+        "paralyzeProcChance": 0.0,
+        "poisonProcChance": 0.0,
+        "guardReflectPct": 0,
+        "guardStmBonus": 0,
+        "basicAtkBonusPct": 0.0,
+        "basicAtkStmBonus": 0,
+        "healBonusPct": 0.0,
+        "lifestealBonusPct": 0.0,
+        "ignoreDefBonusPct": 0.0,
+        "regenPct": 0.0,
+        "firstTurnPriority": False,
+        "undying": False,
+    }
+    for e in get_player_engravings(player):
+        for k, v in (e.get("effects") or {}).items():
+            if isinstance(v, bool):
+                agg[k] = agg.get(k, False) or v
+            else:
+                agg[k] = agg.get(k, 0) + v
+    return agg
+
+
+def get_active_set_bonuses(player: dict[str, Any]) -> list[dict[str, Any]]:
+    counts: dict[str, int] = {}
+    equipped = player.get("equipped") or {}
+    for slot in EQUIP_SLOTS:
+        item = get_equipment_by_id(equipped.get(slot))
+        if item and item.get("setId"):
+            sid = item["setId"]
+            counts[sid] = counts.get(sid, 0) + 1
+
+    active: list[dict[str, Any]] = []
+    for sid, cnt in counts.items():
+        sdef = get_equipment_set_by_id(sid)
+        if not sdef:
+            continue
+        reached = [t for t in sorted((sdef.get("thresholds") or {}).keys()) if cnt >= t]
+        if reached:
+            tier = reached[-1]
+            active.append({
+                "id": sid,
+                "name": sdef["name"],
+                "count": cnt,
+                "tier": tier,
+                "bonuses": dict(sdef["thresholds"][tier]),
+            })
+    return active
+
+
+def format_bonus_dict(b: dict[str, Any]) -> str:
+    labels = (
+        ("physAtk", "물공", "+d", ""),
+        ("magAtk", "마공", "+d", ""),
+        ("vit", "체력스탯", "+d", ""),
+        ("def", "방어", "+d", ""),
+        ("agi", "민첩", "+d", ""),
+        ("stm", "기력스탯", "+d", ""),
+        ("flatHp", "체력", "+d", ""),
+        ("flatStm", "기력", "+d", ""),
+        ("flatPhysPower", "물리피해", "+d", ""),
+        ("flatMagPower", "마법피해", "+d", ""),
+        ("maxHpPct", "최대 체력", "+g", "%"),
+        ("maxStmPct", "최대 기력", "+g", "%"),
+        ("defPct", "방어력", "+g", "%"),
+        ("physPowerPct", "물리 공격력", "+g", "%"),
+        ("magPowerPct", "마법 공격력", "+g", "%"),
+        ("critChance", "치확", "+g", "%"),
+        ("critDamage", "치피", "+g", "%"),
+    )
+    parts = []
+    for k, label, fmt, unit in labels:
+        val = b.get(k)
+        if val:
+            num_str = f"{int(val):+d}" if fmt == "+d" else f"{val:g}"
+            if fmt == "+g" and val > 0:
+                num_str = f"+{num_str}"
+            parts.append(f"{label} {num_str}{unit}")
+    return " · ".join(parts) or "-"
+
+
 def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
     adv_bonus = get_advancement_stat_bonus(player)
     base = player["baseStats"]
@@ -109,9 +219,17 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
     flat_stm = 0
     flat_phys = 0
     flat_mag = 0
+    hp_pct = 0.0
+    stm_pct = 0.0
+    def_pct = 0.0
+    phys_pct = 0.0
+    mag_pct = 0.0
+    bonus_cc = 0.0
+    bonus_cd = 0.0
 
-    for item_id in (player.get("equipped") or {}).values():
-        item = get_equipment_by_id(item_id)
+    equipped = player.get("equipped") or {}
+    for slot in EQUIP_SLOTS:
+        item = get_equipment_by_id(equipped.get(slot))
         if not item:
             continue
         b = item.get("bonuses") or {}
@@ -126,12 +244,43 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
         flat_hp += b.get("flatHp", 0)
         flat_stm += b.get("flatStm", 0)
 
+    active_sets = get_active_set_bonuses(player)
+    for st in active_sets:
+        b = st["bonuses"]
+        total["physAtk"] += b.get("physAtk", 0)
+        total["magAtk"] += b.get("magAtk", 0)
+        total["vit"] += b.get("vit", 0)
+        total["def"] += b.get("def", 0)
+        total["agi"] += b.get("agi", 0)
+        total["stm"] += b.get("stm", 0)
+        flat_hp += b.get("flatHp", 0)
+        flat_stm += b.get("flatStm", 0)
+        flat_phys += b.get("flatPhysPower", 0)
+        flat_mag += b.get("flatMagPower", 0)
+        hp_pct += float(b.get("maxHpPct", 0.0))
+        stm_pct += float(b.get("maxStmPct", 0.0))
+        def_pct += float(b.get("defPct", 0.0))
+        phys_pct += float(b.get("physPowerPct", 0.0))
+        mag_pct += float(b.get("magPowerPct", 0.0))
+        bonus_cc += float(b.get("critChance", 0.0))
+        bonus_cd += float(b.get("critDamage", 0.0))
+
+    eng = get_engraving_effects(player)
+    total["agi"] += int(eng["agi"])
+    hp_pct += float(eng["maxHpPct"])
+    stm_pct += float(eng["maxStmPct"])
+    def_pct += float(eng["defPct"])
+    phys_pct += float(eng["physPowerPct"])
+    mag_pct += float(eng["magPowerPct"])
+    bonus_cc += float(eng["critChance"])
+    bonus_cd += float(eng["critDamage"])
+
     # 대마도사 / 고행자 등 유리몸·약체 전직 페널티 안전 하한선
-    eff_def = max(0, round(total["def"]))
-    max_hp = max(35, round(80 + total["vit"] * 14 + player["level"] * 10 + flat_hp))
-    max_stm = max(25, round(40 + total["stm"] * 6 + player["level"] * 3 + flat_stm))
-    phys_power = max(1, round(total["physAtk"] * 2 + player["level"] * 2 + flat_phys))
-    mag_power = max(1, round(total["magAtk"] * 2 + player["level"] * 2 + flat_mag))
+    eff_def = max(0, round(total["def"] * (1.0 + def_pct / 100.0)))
+    max_hp = max(35, round((80 + total["vit"] * 14 + player["level"] * 10 + flat_hp) * (1.0 + hp_pct / 100.0)))
+    max_stm = max(25, round((40 + total["stm"] * 6 + player["level"] * 3 + flat_stm) * (1.0 + stm_pct / 100.0)))
+    phys_power = max(1, round((total["physAtk"] * 2 + player["level"] * 2 + flat_phys) * (1.0 + phys_pct / 100.0)))
+    mag_power = max(1, round((total["magAtk"] * 2 + player["level"] * 2 + flat_mag) * (1.0 + mag_pct / 100.0)))
     dr = calc_damage_reduction(eff_def)
 
     return {
@@ -143,8 +292,10 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
         "defense": eff_def,
         "damageReductionPct": round(dr * 100, 1),
         "initiative": round(total["agi"] + player["level"] * 0.5, 1),
-        "critChance": calc_crit_chance(total["agi"]),
-        "critDamage": calc_crit_damage(total["agi"]),
+        "critChance": min(95.0, round(calc_crit_chance(total["agi"]) + bonus_cc, 1)),
+        "critDamage": round(calc_crit_damage(total["agi"]) + bonus_cd, 1),
+        "activeSets": active_sets,
+        "engravingEffects": eng,
     }
 
 
@@ -163,9 +314,10 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
         "statPoints": START_STAT_POINTS,
         "equipped": {
             "weapon": STARTER_CLASS["starterEquipmentIds"]["weapon"],
+            "helmet": None,
             "armor": STARTER_CLASS["starterEquipmentIds"]["armor"],
-            "offhand": None,
-            "accessory": None,
+            "greaves": None,
+            "boots": None,
         },
         "inventory": ["r_slime_charm"],
         "consumables": {
@@ -173,6 +325,7 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
             "pot_stm_small": 2,
             "pot_hp_mid": 0,
         },
+        "engravings": [],
         "advancementTier1": None,
         "advancementTier2": None,
         "advancementTier3": None,
@@ -181,6 +334,8 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
             "monstersDefeated": 0,
             "dungeonsCleared": 0,
             "orcChieftainSolos": 0,
+            "pvpWins": 0,
+            "pvpLosses": 0,
         },
     }
     d = compute_derived_stats(player)
@@ -221,9 +376,10 @@ def _base_combatant_status() -> dict[str, Any]:
     }
 
 
-def player_to_combatant(player: dict[str, Any]) -> dict[str, Any]:
+def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -> dict[str, Any]:
     d = compute_derived_stats(player)
     cls_name = get_display_class_name(player)
+    eng = d["engravingEffects"]
     unit = {
         "id": f"user_{player['userId']}",
         "userId": str(player["userId"]),
@@ -232,9 +388,9 @@ def player_to_combatant(player: dict[str, Any]) -> dict[str, Any]:
         "isBot": False,
         "classId": player["classId"],
         "maxHp": d["maxHp"],
-        "hp": min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"])))),
+        "hp": d["maxHp"] if full_restore else min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"])))),
         "maxStm": d["maxStm"],
-        "stm": min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"])))),
+        "stm": d["maxStm"] if full_restore else min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"])))),
         "physPower": d["physPower"],
         "magPower": d["magPower"],
         "def": d["defense"],
@@ -242,6 +398,22 @@ def player_to_combatant(player: dict[str, Any]) -> dict[str, Any]:
         "critChance": d["critChance"],
         "critDamage": d["critDamage"],
         "skills": get_unlocked_skills(player),
+        "engravings": list(player.get("engravings") or []),
+        "burnProcChance": float(eng["burnProcChance"]),
+        "freezeProcChance": float(eng["freezeProcChance"]),
+        "paralyzeProcChance": float(eng["paralyzeProcChance"]),
+        "poisonProcChance": float(eng["poisonProcChance"]),
+        "guardReflectPct": int(eng["guardReflectPct"]),
+        "guardStmBonus": int(eng["guardStmBonus"]),
+        "basicAtkBonusPct": float(eng["basicAtkBonusPct"]),
+        "basicAtkStmBonus": int(eng["basicAtkStmBonus"]),
+        "healBonusPct": float(eng["healBonusPct"]),
+        "lifestealBonusPct": float(eng["lifestealBonusPct"]),
+        "ignoreDefBonusPct": float(eng["ignoreDefBonusPct"]),
+        "regenPct": float(eng["regenPct"]),
+        "firstTurnPriority": bool(eng["firstTurnPriority"]),
+        "undying": bool(eng["undying"]),
+        "undyingUsed": False,
     }
     unit.update(_base_combatant_status())
     return unit
@@ -394,6 +566,11 @@ def apply_damage_with_mitigation(target: dict[str, Any], incoming_damage: int) -
 
     prev_hp = target["hp"]
     target["hp"] = max(0, prev_hp - remaining)
+    triggered_undying = False
+    if target["hp"] == 0 and prev_hp > 0 and target.get("undying") and not target.get("undyingUsed"):
+        target["hp"] = 1
+        target["undyingUsed"] = True
+        triggered_undying = True
     hp_lost = prev_hp - target["hp"]
     total_blocked = reduced_by_skill + absorbed
 
@@ -404,6 +581,7 @@ def apply_damage_with_mitigation(target: dict[str, Any], incoming_damage: int) -
         "absorbedByShield": absorbed,
         "reducedBySkill": reduced_by_skill,
         "totalBlocked": total_blocked,
+        "triggeredUndying": triggered_undying,
     }
 
 
