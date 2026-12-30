@@ -20,29 +20,34 @@ def _ensure_dir() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def _normalize_player(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None, bool]:
     if not raw:
-        return None
+        return None, False
     if raw.get("classId") == STARTER_CLASS["id"] and int(raw.get("level", 1)) >= 30:
         raw["classId"] = MIMIC_CLASS["id"]
         raw["advancementTier1"] = None
         raw["advancementTier2"] = None
         raw["advancementTier3"] = None
-    return raw
+        return raw, True
+    return raw, False
 
 
-def _normalize_account(raw: dict[str, Any]) -> dict[str, Any]:
+def _normalize_account(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     # 구버전 단일 캐릭터 JSON 자동 마이그레이션
+    changed = False
     if "slots" in raw and isinstance(raw["slots"], list):
-        slots = [
-            _normalize_player(raw["slots"][i]) if i < len(raw["slots"]) else None
-            for i in range(MAX_CHARACTER_SLOTS)
-        ]
+        slots: list[dict[str, Any] | None] = []
+        for i in range(MAX_CHARACTER_SLOTS):
+            item, did_change = _normalize_player(raw["slots"][i] if i < len(raw["slots"]) else None)
+            slots.append(item)
+            if did_change:
+                changed = True
         active = raw.get("activeSlot", 0)
         if active not in (0, 1):
             active = 0
-        return {"activeSlot": active, "slots": slots}
-    return {"activeSlot": 0, "slots": [_normalize_player(raw), None]}
+        return {"activeSlot": active, "slots": slots}, changed
+    item, did_change = _normalize_player(raw)
+    return {"activeSlot": 0, "slots": [item, None]}, True if did_change else False
 
 
 def load_data() -> None:
@@ -52,7 +57,16 @@ def load_data() -> None:
         if PLAYERS_FILE.is_file():
             try:
                 raw_players = json.loads(PLAYERS_FILE.read_text(encoding="utf-8"))
-                _accounts = {str(k): _normalize_account(v) for k, v in raw_players.items()}
+                migrated = False
+                accounts: dict[str, dict[str, Any]] = {}
+                for k, v in raw_players.items():
+                    acc, changed = _normalize_account(v)
+                    accounts[str(k)] = acc
+                    if changed:
+                        migrated = True
+                _accounts = accounts
+                if migrated:
+                    save_players()
             except Exception:
                 _accounts = {}
         else:
