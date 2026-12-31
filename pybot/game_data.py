@@ -64,11 +64,12 @@ CLASS_EQUIP_COMPAT: dict[str, tuple[str, ...]] = {
 }
 
 COLORS = {
-    "primary": 0x5865F2,
-    "success": 0x23A559,
-    "warning": 0xF0B232,
-    "danger": 0xDA373C,
-    "neutral": 0x4E5058,
+    "primary": 0xEAB308,  # 골드
+    "info": 0x3B82F6,     # 파랑
+    "success": 0x22C55E,  # 초록
+    "warning": 0xF59E0B,  # 골드
+    "danger": 0xEF4444,   # 빨강
+    "neutral": 0x2563EB,  # 파랑
 }
 
 STAT_KEYS = ["physAtk", "magAtk", "vit", "def", "agi", "stm"]

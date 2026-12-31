@@ -634,6 +634,20 @@ def _check_gambler_unlock(
         logs.append(f"★ 기적의 777! {actor['name']}이(가) 히든 직업 [도박사](으)로 전직했습니다!")
 
 
+def _lifesteal_tag(unit: dict[str, Any]) -> str:
+    has_eng = "eng_leech" in (unit.get("engravings") or [])
+    if unit.get("classId") == "undead":
+        return "집념 · 흡혈 각인" if has_eng else "집념"
+    return "흡혈 각인"
+
+
+def _undying_tag(unit: dict[str, Any]) -> str:
+    has_eng = "eng_undying" in (unit.get("engravings") or [])
+    if unit.get("classId") == "undead":
+        return "집념 · 불굴 각인" if has_eng else "집념"
+    return "불굴 각인"
+
+
 def _execute_skill(
     actor: dict[str, Any],
     skill: dict[str, Any],
@@ -671,7 +685,7 @@ def _execute_skill(
         if dealt > 0 and attacker.get("lifestealBonusPct", 0.0) > 0:
             drain = max(1, round(dealt * (attacker["lifestealBonusPct"] / 100.0)))
             attacker["hp"] = min(attacker["maxHp"], attacker["hp"] + drain)
-            logs.append(f"{attacker['name']} [흡혈 각인] 체력 +{drain}")
+            logs.append(f"{attacker['name']} [{_lifesteal_tag(attacker)}] 체력 +{drain}")
         if tgt["hp"] <= 0:
             return
         sp_bonus = float(attacker.get("statusProcBonus", 0.0))
@@ -694,7 +708,7 @@ def _execute_skill(
 
     def _hit_reactions(attacker: dict[str, Any], tgt: dict[str, Any], mit: dict[str, Any]) -> None:
         if mit.get("triggeredUndying"):
-            logs.append(f"{tgt['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+            logs.append(f"{tgt['name']} [{_undying_tag(tgt)}] 치명적인 피해를 버텨 체력 1로 생존!")
         if tgt.get("parryTurns", 0) > 0 and tgt.get("reflectPct", 0) > 0 and attacker["hp"] > 0:
             counter_raw = max(1, round(tgt["physPower"] * (tgt["reflectPct"] / 100.0)))
             c_res = resolve_damage(raw_power=counter_raw, target_def=attacker["def"], crit_chance=tgt["critChance"], crit_damage=tgt["critDamage"])
@@ -702,7 +716,7 @@ def _execute_skill(
                 c_mit = apply_damage_with_mitigation(attacker, c_res["damage"])
                 logs.append(f"{tgt['name']} [패링 반격] -> {attacker['name']} {c_mit['hpLost']}!")
                 if c_mit.get("triggeredUndying"):
-                    logs.append(f"{attacker['name']} [불굴 각인] 체력 1로 생존!")
+                    logs.append(f"{attacker['name']} [{_undying_tag(attacker)}] 체력 1로 생존!")
         elif tgt.get("reflectTurns", 0) > 0 and tgt.get("reflectPct", 0) > 0 and mit["hpLost"] > 0 and attacker["hp"] > 0:
             reflected = max(1, round(mit["hpLost"] * (tgt["reflectPct"] / 100.0)))
             r_mit = apply_damage_with_mitigation(attacker, reflected)
@@ -789,7 +803,7 @@ def _execute_skill(
                 mit = apply_damage_with_mitigation(target, res["damage"])
                 total_dmg += mit["hpLost"]
                 if mit.get("triggeredUndying"):
-                    logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+                    logs.append(f"{target['name']} [{_undying_tag(target)}] 치명적인 피해를 버텨 체력 1로 생존!")
                 if res["isCrit"]:
                     crits += 1
             crit_txt = f" (치명타 {crits})" if crits > 0 else ""
@@ -1194,7 +1208,7 @@ def _execute_skill(
                     f"{actor['name']} [코인 토스 · {side}]{g_tag} -> {target['name']} {mit['hpLost']}{crit_txt} (다음 공격 {next_mod:+d}%)"
                 )
                 if mit.get("triggeredUndying"):
-                    logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+                    logs.append(f"{target['name']} [{_undying_tag(target)}] 치명적인 피해를 버텨 체력 1로 생존!")
                 _hit_reactions(actor, target, mit)
                 _on_hit_engravings(actor, target, mit["hpLost"])
             return
@@ -1246,7 +1260,7 @@ def _execute_skill(
                 crit_txt = " 치명타!" if res["isCrit"] else ""
                 logs.append(f"{actor['name']} [골드 러시]{g_tag} ({cost_txt}) -> {target['name']} {mit['hpLost']}{crit_txt}")
                 if mit.get("triggeredUndying"):
-                    logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+                    logs.append(f"{target['name']} [{_undying_tag(target)}] 치명적인 피해를 버텨 체력 1로 생존!")
                 _hit_reactions(actor, target, mit)
                 _on_hit_engravings(actor, target, mit["hpLost"])
             return
@@ -1277,7 +1291,7 @@ def _execute_skill(
             crit_txt = " 치명타!" if res["isCrit"] else ""
             logs.append(f"{actor['name']} [ALL-IN]{g_tag} -> {target['name']} {mit['hpLost']}{crit_txt}")
             if mit.get("triggeredUndying"):
-                logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+                logs.append(f"{target['name']} [{_undying_tag(target)}] 치명적인 피해를 버텨 체력 1로 생존!")
         if target["hp"] > 0:
             actor["hp"] = 0
             logs.append(f"ALL-IN 실패! {target['name']}이(가) 살아남아 {actor['name']}이(가) 즉시 사망했다!")
@@ -1366,7 +1380,7 @@ def _execute_skill(
             if hit_count == 1:
                 _hit_reactions(actor, target, mit)
             elif mit.get("triggeredUndying"):
-                logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+                logs.append(f"{target['name']} [{_undying_tag(target)}] 치명적인 피해를 버텨 체력 1로 생존!")
             _check_gambler_unlock(actor, mit["hpLost"], logs, is_pvp=is_pvp, raw_dmg=final_dmg)
             if g_tag:
                 logs.append(f"{actor['name']} [{skill['name']}]{g_tag} -> {target['name']} {mit['hpLost']}")
@@ -1471,7 +1485,7 @@ def _execute_human_action(
             _check_gambler_unlock(actor, mit["hpLost"], logs, is_pvp=is_pvp, raw_dmg=final_dmg)
             _check_hidden_unlocks_on_kill(actor, target, None, logs, is_pvp=is_pvp, hp_snapshot=pre_kill_hp)
             if mit.get("triggeredUndying"):
-                logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+                logs.append(f"{target['name']} [{_undying_tag(target)}] 치명적인 피해를 버텨 체력 1로 생존!")
             # PvP 등에서 상대가 패링/카운터/방어반사 중일 경우 반응
             if target.get("parryTurns", 0) > 0 and target.get("reflectPct", 0) > 0 and actor["hp"] > 0:
                 counter_raw = max(1, round(target["physPower"] * (target["reflectPct"] / 100.0)))
@@ -1480,24 +1494,24 @@ def _execute_human_action(
                     c_mit = apply_damage_with_mitigation(actor, c_res["damage"])
                     logs.append(f"{target['name']} [패링 반격] -> {actor['name']} {c_mit['hpLost']}!")
                     if c_mit.get("triggeredUndying"):
-                        logs.append(f"{actor['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+                        logs.append(f"{actor['name']} [{_undying_tag(actor)}] 치명적인 피해를 버텨 체력 1로 생존!")
             elif target.get("reflectTurns", 0) > 0 and target.get("reflectPct", 0) > 0 and mit["hpLost"] > 0 and actor["hp"] > 0:
                 reflected = max(1, round(mit["hpLost"] * (target["reflectPct"] / 100.0)))
                 r_mit = apply_damage_with_mitigation(actor, reflected)
                 logs.append(f"{target['name']} [카운터] -> {actor['name']} {r_mit['hpLost']} 반사!")
                 if r_mit.get("triggeredUndying"):
-                    logs.append(f"{actor['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+                    logs.append(f"{actor['name']} [{_undying_tag(actor)}] 치명적인 피해를 버텨 체력 1로 생존!")
             elif target.get("guardTurns", 0) > 0 and target.get("guardReflectPct", 0) > 0 and mit["hpLost"] > 0 and actor["hp"] > 0:
                 reflected = max(1, round(mit["hpLost"] * (target["guardReflectPct"] / 100.0)))
                 r_mit = apply_damage_with_mitigation(actor, reflected)
                 logs.append(f"{target['name']} [반격 각인] -> {actor['name']} {r_mit['hpLost']} 반사!")
                 if r_mit.get("triggeredUndying"):
-                    logs.append(f"{actor['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+                    logs.append(f"{actor['name']} [{_undying_tag(actor)}] 치명적인 피해를 버텨 체력 1로 생존!")
             if mit["hpLost"] > 0:
                 if actor.get("lifestealBonusPct", 0.0) > 0:
                     drain = max(1, round(mit["hpLost"] * (actor["lifestealBonusPct"] / 100.0)))
                     actor["hp"] = min(actor["maxHp"], actor["hp"] + drain)
-                    logs.append(f"{actor['name']} [흡혈 각인] 체력 +{drain}")
+                    logs.append(f"{actor['name']} [{_lifesteal_tag(actor)}] 체력 +{drain}")
                 if target["hp"] > 0:
                     if actor.get("seepingPoison"):
                         _add_poison_stack(target, 1, logs, source="스며드는 독")
@@ -1621,7 +1635,7 @@ def _execute_enemy(enemy: dict[str, Any], allies: list[dict[str, Any]], logs: li
         note = f" (방어/감소 {mit['totalBlocked']})" if mit["totalBlocked"] > 0 else ""
         logs.append(f"{enemy['name']} {label} -> {target['name']} {mit['hpLost']}{' 치명타!' if res['isCrit'] else ''}{note}")
         if mit.get("triggeredUndying"):
-            logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+            logs.append(f"{target['name']} [{_undying_tag(target)}] 치명적인 피해를 버텨 체력 1로 생존!")
 
         if skill and skill.get("stunChance") and target["hp"] > 0:
             _try_apply_stun(target, skill["stunChance"], 1, logs)
