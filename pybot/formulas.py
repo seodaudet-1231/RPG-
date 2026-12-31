@@ -14,6 +14,8 @@ from .game_data import (
     MAX_ENGRAVING_SLOTS,
     MIMIC_CLASS,
     PARTY_BOT_NAMES,
+    POISON_KING_CLASS,
+    PREDATOR_CLASS,
     START_STAT_POINTS,
     STAT_POINTS_PER_LEVEL,
     STAT_RESET_COST_PER_LEVEL,
@@ -83,7 +85,7 @@ def get_advancement_stat_bonus(player: dict[str, Any]) -> dict[str, int]:
 
 def get_unlocked_skills(player_or_class_id: dict[str, Any] | str, level: int = 1) -> list[dict[str, Any]]:
     """현재 단계 직업(0차/1차/2차/히든)의 고유 스킬을 반환."""
-    hidden_ids = {"mimic", "gambler", "saint", "shaman", "poison_king"}
+    hidden_ids = {"mimic", "gambler", "saint", "shaman", "poison_king", "predator"}
     if isinstance(player_or_class_id, dict):
         player = player_or_class_id
         cid = player["classId"]
@@ -138,6 +140,12 @@ def get_engraving_effects(player: dict[str, Any]) -> dict[str, Any]:
         "regenPct": 0.0,
         "firstTurnPriority": False,
         "undying": False,
+        "executeBonusPct": 0.0,
+        "firstTurnDmgPct": 0.0,
+        "stmCostReducePct": 0.0,
+        "startShieldPct": 0.0,
+        "turnStmRegen": 0,
+        "lowHpDmgPct": 0.0,
     }
     for e in get_player_engravings(player):
         for k, v in (e.get("effects") or {}).items():
@@ -279,10 +287,15 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
     bonus_cc += float(eng["critChance"])
     bonus_cd += float(eng["critDamage"])
 
-    # 히든 직업 패시브 스탯 보정 (주술사 등가교환: 최대 체력 -20%, 마공 +25%)
+    # 히든 직업 패시브 스탯 보정 (주술사 등가교환 / 포식자 영구 스택 성장)
     if player.get("classId") == "shaman":
         hp_pct -= 20.0
         mag_pct += 25.0
+    elif player.get("classId") == "predator":
+        p_stacks = min(500, max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0))))
+        if p_stacks > 0:
+            hp_pct += p_stacks * 0.3
+            phys_pct += p_stacks * 0.3
 
     # 대마도사 / 고행자 등 유리몸·약체 전직 페널티 안전 하한선
     eff_def = max(0, round(total["def"] * (1.0 + def_pct / 100.0)))
@@ -346,6 +359,8 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
             "pvpWins": 0,
             "pvpLosses": 0,
             "hunterPoisonCount": 0,
+            "berserkerKills": 0,
+            "predatorStacks": 0,
         },
     }
     d = compute_derived_stats(player)
@@ -437,9 +452,19 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
         "firstTurnPriority": bool(eng["firstTurnPriority"]),
         "undying": bool(eng["undying"]),
         "undyingUsed": False,
+        "executeBonusPct": float(eng["executeBonusPct"]),
+        "firstTurnDmgPct": float(eng["firstTurnDmgPct"]),
+        "stmCostReducePct": float(eng["stmCostReducePct"]),
+        "startShieldPct": float(eng["startShieldPct"]),
+        "turnStmRegen": int(eng["turnStmRegen"]),
+        "lowHpDmgPct": float(eng["lowHpDmgPct"]),
+        "combatTurn": 1,
         "seepingPoison": cid == "poison_king",
+        "predatorStacks": min(500, max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0)))),
     }
     unit.update(_base_combatant_status())
+    if unit["startShieldPct"] > 0:
+        unit["shield"] = max(1, round(d["maxHp"] * (unit["startShieldPct"] / 100.0)))
     return unit
 
 
@@ -610,6 +635,18 @@ def apply_damage_with_mitigation(target: dict[str, Any], incoming_damage: int) -
     }
 
 
+def _promote_player_record_hidden(player: dict[str, Any], new_meta: dict[str, Any]) -> None:
+    old_meta = get_class_meta(player.get("classId"))
+    old_base = old_meta["baseStats"]
+    new_base = new_meta["baseStats"]
+    invested = {k: max(0, int((player.get("baseStats") or {}).get(k, 0)) - int(old_base.get(k, 0))) for k in new_base}
+    player["classId"] = new_meta["id"]
+    player["advancementTier1"] = None
+    player["advancementTier2"] = None
+    player["advancementTier3"] = None
+    player["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
+
+
 def ensure_mimic_promotion(player: dict[str, Any]) -> bool:
     """무직(모험가) Lv.30 도달 시 히든 직업 [흉내쟁이]로 승급한다."""
     if player.get("classId") == STARTER_CLASS["id"] and int(player.get("level", 1)) >= 30:
@@ -617,6 +654,28 @@ def ensure_mimic_promotion(player: dict[str, Any]) -> bool:
         player["advancementTier1"] = None
         player["advancementTier2"] = None
         player["advancementTier3"] = None
+        return True
+    return False
+
+
+def ensure_hidden_promotions(player: dict[str, Any]) -> bool:
+    """누적 조건이 이미 충족된 히든 전직(흉내쟁이/독왕/포식자)을 즉시 반영한다."""
+    if ensure_mimic_promotion(player):
+        return True
+    rec = player.get("statsRecord") or {}
+    if (
+        player.get("classId") == "archer"
+        and player.get("advancementTier2") == "arc_t2_hunter"
+        and int(rec.get("hunterPoisonCount", 0)) >= 100
+    ):
+        _promote_player_record_hidden(player, POISON_KING_CLASS)
+        return True
+    if (
+        player.get("classId") == "warrior"
+        and player.get("advancementTier2") == "war_t2_berserker"
+        and int(rec.get("berserkerKills", 0)) >= 50
+    ):
+        _promote_player_record_hidden(player, PREDATOR_CLASS)
         return True
     return False
 

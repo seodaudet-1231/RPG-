@@ -398,6 +398,8 @@ def _promote_hidden(actor: dict[str, Any], new_class_id: str, reason_text: str, 
         actor["statusProcBonus"] = float(actor.get("statusProcBonus", 0.0)) + 0.20
     elif new_class_id == "poison_king":
         actor["seepingPoison"] = True
+    elif new_class_id == "predator":
+        actor["predatorStacks"] = min(500, max(0, int(actor.get("predatorStacks", 0))))
 
     tp = get_player(actor["userId"])
     if tp:
@@ -405,11 +407,29 @@ def _promote_hidden(actor: dict[str, Any], new_class_id: str, reason_text: str, 
         new_base = new_meta["baseStats"]
         invested = {k: max(0, int(tp["baseStats"].get(k, 0)) - int(old_base.get(k, 0))) for k in new_base}
         tp["classId"] = new_class_id
+        tp["advancementTier1"] = None
         tp["advancementTier2"] = None
         tp["advancementTier3"] = None
         tp["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
         set_player(tp)
     logs.append(f"★ {reason_text} — {actor['name']}이(가) 히든 직업 [{new_meta['name']}](으)로 전직했습니다!")
+
+
+def _add_predator_stack(actor: dict[str, Any], amount: int, logs: list[str], *, source: str = "끝없는 포식") -> int:
+    if amount <= 0 or actor.get("isBot") or not actor.get("userId") or actor.get("classId") != "predator":
+        return 0
+    tp = get_player(actor["userId"])
+    if not tp or tp.get("classId") != "predator":
+        return 0
+    rec = tp.setdefault("statsRecord", {})
+    prev = min(500, max(0, int(rec.get("predatorStacks", 0))))
+    nxt = min(500, prev + amount)
+    rec["predatorStacks"] = nxt
+    set_player(tp)
+    actor["predatorStacks"] = nxt
+    if nxt > prev:
+        logs.append(f"{actor['name']} [{source}] 포식 스택 +{nxt - prev} (현재 {nxt}/500 · 물공/체력 +{nxt * 0.3:g}%)")
+    return nxt - prev
 
 
 def _add_poison_stack(target: dict[str, Any], amount: int, logs: list[str], *, max_stacks: int = 10, source: str = "") -> int:
@@ -454,6 +474,7 @@ def _check_hidden_unlocks_on_kill(
     logs: list[str],
     *,
     is_pvp: bool = False,
+    hp_snapshot: int | None = None,
 ) -> None:
     if is_pvp or actor.get("isBot") or not actor.get("userId") or target["hp"] > 0:
         return
@@ -463,11 +484,13 @@ def _check_hidden_unlocks_on_kill(
     if not is_boss:
         return
 
-    # 주술사: 흑마법사 + 체력 5% 미만에서 보스 막타
+    # 주술사: 흑마법사 + 체력 5% 미만에서 보스 막타 (흡혈 전 체력 스냅샷 포함)
+    hp_val = hp_snapshot if hp_snapshot is not None else actor["hp"]
+    low_hp = (0 < hp_val < actor["maxHp"] * 0.05) or (0 < actor["hp"] < actor["maxHp"] * 0.05)
     if (
         actor.get("classId") == "mage"
         and actor.get("advancementTier2") == "mag_t2_warlock"
-        and 0 < actor["hp"] < actor["maxHp"] * 0.05
+        and low_hp
     ):
         _promote_hidden(actor, "shaman", "흑마법사 체력 5% 미만 보스 처치", logs)
         return
@@ -521,17 +544,70 @@ def _apply_ammo_status(ammo: dict[str, Any] | None, target: dict[str, Any], logs
         logs.append(f"{target['name']} [{ammo['name']}] 마비 (2턴 · 30% 공격 불가)")
 
 
-def _check_gambler_unlock(actor: dict[str, Any], dealt_dmg: int, logs: list[str], *, is_pvp: bool = False) -> None:
-    if is_pvp or dealt_dmg != 777:
+_HIDDEN_CLASS_IDS = {"mimic", "gambler", "saint", "shaman", "poison_king", "predator"}
+
+
+def _calc_stm_cost(actor: dict[str, Any], skill: dict[str, Any]) -> int:
+    cost = int(skill.get("stmCost", 0))
+    if cost <= 0:
+        return 0
+    red = float(actor.get("stmCostReducePct", 0.0))
+    if red > 0:
+        return max(1, round(cost * max(0.0, 1.0 - red / 100.0)))
+    return cost
+
+
+def _apply_conditional_dmg_mods(
+    actor: dict[str, Any],
+    target: dict[str, Any],
+    dmg: int,
+    skill: dict[str, Any] | None = None,
+) -> int:
+    if dmg <= 0:
+        return dmg
+    mult = 1.0
+    if skill and skill.get("executeHpPct") and skill.get("executeBonusPct"):
+        if target["maxHp"] > 0 and target["hp"] <= target["maxHp"] * (float(skill["executeHpPct"]) / 100.0):
+            mult += float(skill["executeBonusPct"]) / 100.0
+    if actor.get("executeBonusPct", 0.0) > 0 and target["maxHp"] > 0 and target["hp"] <= target["maxHp"] * 0.4:
+        mult += float(actor["executeBonusPct"]) / 100.0
+    if actor.get("firstTurnDmgPct", 0.0) > 0 and int(actor.get("combatTurn", 1)) == 1:
+        mult += float(actor["firstTurnDmgPct"]) / 100.0
+    if actor.get("lowHpDmgPct", 0.0) > 0 and actor["maxHp"] > 0 and actor["hp"] <= actor["maxHp"] * 0.5:
+        mult += float(actor["lowHpDmgPct"]) / 100.0
+    return max(1, round(dmg * mult)) if mult != 1.0 else dmg
+
+
+def _check_gambler_unlock(
+    actor: dict[str, Any],
+    dealt_dmg: int,
+    logs: list[str],
+    *,
+    is_pvp: bool = False,
+    raw_dmg: int | None = None,
+) -> None:
+    if is_pvp or actor.get("promotedTo"):
         return
-    if actor.get("classId") == "adventurer" and not actor.get("isBot") and actor.get("userId"):
+    if dealt_dmg != 777 and raw_dmg != 777:
+        return
+    if actor.get("classId") not in _HIDDEN_CLASS_IDS and not actor.get("isBot") and actor.get("userId"):
+        old_meta = get_class_meta(actor.get("classId"))
+        new_meta = get_class_meta("gambler")
         actor["classId"] = "gambler"
+        actor["advancementTier2"] = None
         actor["unlockedGambler"] = True
         actor["promotedTo"] = "도박사"
-        actor["skills"] = list(get_class_meta("gambler")["skills"])
+        actor["skills"] = list(new_meta["skills"])
         tp = get_player(actor["userId"])
-        if tp and tp.get("classId") == "adventurer":
+        if tp and tp.get("classId") not in _HIDDEN_CLASS_IDS:
+            old_base = old_meta["baseStats"]
+            new_base = new_meta["baseStats"]
+            invested = {k: max(0, int(tp["baseStats"].get(k, 0)) - int(old_base.get(k, 0))) for k in new_base}
             tp["classId"] = "gambler"
+            tp["advancementTier1"] = None
+            tp["advancementTier2"] = None
+            tp["advancementTier3"] = None
+            tp["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
             set_player(tp)
         logs.append(f"★ 기적의 777! {actor['name']}이(가) 히든 직업 [도박사](으)로 전직했습니다!")
 
@@ -551,7 +627,7 @@ def _execute_skill(
         logs.append(f"{actor['name']} · 아직 미정인 스킬입니다.")
         return
 
-    actor["stm"] = max(0, actor["stm"] - skill.get("stmCost", 0))
+    actor["stm"] = max(0, actor["stm"] - _calc_stm_cost(actor, skill))
     if skill.get("cooldown", 0) > 0:
         actor["cooldowns"][skill["id"]] = skill["cooldown"]
 
@@ -909,6 +985,58 @@ def _execute_skill(
             _check_hidden_unlocks_on_kill(actor, target, skill, logs, is_pvp=is_pvp)
         return
 
+    # 포식자 2스킬: 포식의 피 (최대 체력 15% 회복 + 2턴 피해 +(20 + 스택//25)%)
+    if kind == "predator_feast":
+        p_stacks = min(500, max(0, int(actor.get("predatorStacks", 0))))
+        dmg_buff = min(40, 20 + p_stacks // 25)
+        turns = int(skill.get("buffTurns", 2))
+        heal = _calc_heal(actor, actor["maxHp"] * (float(skill.get("healMaxHpPct", 15)) / 100.0))
+        actor["hp"] = min(actor["maxHp"], actor["hp"] + heal)
+        actor["buffTurns"] = max(actor.get("buffTurns", 0), turns)
+        actor["damageBuffPct"] = max(actor.get("damageBuffPct", 0), dmg_buff)
+        logs.append(f"{actor['name']} [포식의 피] -> 체력 +{heal} · {turns}턴 피해 +{dmg_buff}%")
+        return
+
+    # 포식자 3스킬: 포식 폭주 ((200 + 스택)% 물리 피해 + 처치 시 영구 포식 스택 +1 추가)
+    if kind == "predator_devour":
+        living_enemies = [e for e in enemies if e["hp"] > 0]
+        target = next((e for e in living_enemies if e["id"] == preferred_target_id), None) or (living_enemies[0] if living_enemies else None)
+        if not target:
+            return
+        p_stacks = min(500, max(0, int(actor.get("predatorStacks", 0))))
+        mult = min(7.0, 2.0 + p_stacks * 0.01)
+        pre_kill_hp = actor["hp"]
+        res = resolve_damage(
+            raw_power=actor["physPower"],
+            target_def=target["def"],
+            target_dodge_pct=target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0,
+            target_def_down_pct=target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0,
+            target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
+            ignore_def_pct=float(actor.get("ignoreDefBonusPct", 0.0)),
+            attacker_atk_down_pct=_get_atk_down_pct(actor, "physical"),
+            crit_chance=actor["critChance"],
+            crit_damage=actor["critDamage"],
+            extra_crit_chance=actor["critChanceBonus"] if actor.get("buffTurns", 0) > 0 else 0,
+            extra_crit_damage=actor["critDmgBonus"] if actor.get("buffTurns", 0) > 0 else 0,
+            attacker_dmg_buff_pct=actor["damageBuffPct"] if actor.get("buffTurns", 0) > 0 else 0,
+            multiplier=mult,
+        )
+        if res["dodged"]:
+            logs.append(f"{actor['name']} [포식 폭주] -> {target['name']} 회피!")
+            return
+        hit_dmg = _apply_conditional_dmg_mods(actor, target, res["damage"], skill)
+        mit = apply_damage_with_mitigation(target, hit_dmg)
+        target["lastDamagedById"] = actor["id"]
+        crit_txt = " 치명타!" if res["isCrit"] else ""
+        logs.append(f"{actor['name']} [포식 폭주 ({round(mult * 100)}%)] -> {target['name']} {mit['hpLost']}{crit_txt}")
+        _hit_reactions(actor, target, mit)
+        _on_hit_engravings(actor, target, mit["hpLost"])
+        if target["hp"] <= 0:
+            if not is_pvp:
+                _add_predator_stack(actor, 1, logs, source="포식 폭주")
+            _check_hidden_unlocks_on_kill(actor, target, skill, logs, is_pvp=is_pvp, hp_snapshot=pre_kill_hp)
+        return
+
     # 수호자 수호의 외침
     if kind == "party_guard":
         for a in [x for x in allies if x["hp"] > 0]:
@@ -1144,6 +1272,7 @@ def _execute_skill(
         crits = 0
         dodges = 0
         extra_stacks = 0
+        pre_kill_hp = actor["hp"]
         for _ in range(hit_count):
             if target["hp"] <= 0:
                 break
@@ -1170,8 +1299,10 @@ def _execute_skill(
             hit_dmg = res["damage"]
             if ammo_mult > 1.0:
                 hit_dmg = max(1, round(hit_dmg * ammo_mult))
+            hit_dmg = _apply_conditional_dmg_mods(actor, target, hit_dmg, skill)
             final_dmg, g_tag = _apply_gambler_mods(actor, hit_dmg)
             mit = apply_damage_with_mitigation(target, final_dmg)
+            target["lastDamagedById"] = actor["id"]
             total_dmg += mit["hpLost"]
             if res["isCrit"]:
                 crits += 1
@@ -1179,9 +1310,9 @@ def _execute_skill(
                 extra_stacks += 1
             if hit_count == 1:
                 _hit_reactions(actor, target, mit)
-                _check_gambler_unlock(actor, mit["hpLost"], logs, is_pvp=is_pvp)
             elif mit.get("triggeredUndying"):
                 logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
+            _check_gambler_unlock(actor, mit["hpLost"], logs, is_pvp=is_pvp, raw_dmg=final_dmg)
             if g_tag:
                 logs.append(f"{actor['name']} [{skill['name']}]{g_tag} -> {target['name']} {mit['hpLost']}")
 
@@ -1207,9 +1338,11 @@ def _execute_skill(
                 _apply_ammo_status(ammo, target, logs, float(actor.get("statusProcBonus", 0.0)))
             _on_hit_engravings(actor, target, total_dmg)
         else:
+            if skill.get("poisonTurns") and total_dmg > 0:
+                _record_hunter_poison(actor, logs, is_pvp=is_pvp)
             if total_dmg > 0 and actor.get("lifestealBonusPct", 0.0) > 0:
                 _on_hit_engravings(actor, target, total_dmg)
-            _check_hidden_unlocks_on_kill(actor, target, skill, logs, is_pvp=is_pvp)
+            _check_hidden_unlocks_on_kill(actor, target, skill, logs, is_pvp=is_pvp, hp_snapshot=pre_kill_hp)
 
 
 def _execute_human_action(
@@ -1274,11 +1407,14 @@ def _execute_human_action(
             hit_dmg = res["damage"]
             if ammo_mult > 1.0:
                 hit_dmg = max(1, round(hit_dmg * ammo_mult))
+            hit_dmg = _apply_conditional_dmg_mods(actor, target, hit_dmg)
             final_dmg, g_tag = _apply_gambler_mods(actor, hit_dmg)
+            pre_kill_hp = actor["hp"]
             mit = apply_damage_with_mitigation(target, final_dmg)
+            target["lastDamagedById"] = actor["id"]
             logs.append(f"{actor['name']} 기본공격{g_tag} -> {target['name']} {mit['hpLost']}{' 치명타!' if res['isCrit'] else ''} (+{stm_gain} 기력)")
-            _check_gambler_unlock(actor, mit["hpLost"], logs, is_pvp=is_pvp)
-            _check_hidden_unlocks_on_kill(actor, target, None, logs, is_pvp=is_pvp)
+            _check_gambler_unlock(actor, mit["hpLost"], logs, is_pvp=is_pvp, raw_dmg=final_dmg)
+            _check_hidden_unlocks_on_kill(actor, target, None, logs, is_pvp=is_pvp, hp_snapshot=pre_kill_hp)
             if mit.get("triggeredUndying"):
                 logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
             # PvP 등에서 상대가 패링/카운터/방어반사 중일 경우 반응
@@ -1326,7 +1462,7 @@ def _execute_human_action(
     if action.startswith("skill_"):
         sk_id = action[6:]
         sk = next((s for s in actor.get("skills", []) if s["id"] == sk_id), None)
-        if sk and not sk.get("disabled") and actor["stm"] >= sk.get("stmCost", 0) and not actor["cooldowns"].get(sk["id"], 0):
+        if sk and not sk.get("disabled") and actor["stm"] >= _calc_stm_cost(actor, sk) and not actor["cooldowns"].get(sk["id"], 0):
             if sk.get("targetType") == "enemy" and actor.get("paralyzeTurns", 0) > 0 and random.random() < 0.30:
                 logs.append(f"{actor['name']} 마비로 공격 불가!")
                 return
@@ -1474,6 +1610,7 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
         if unit.get("tauntTurns", 0) > 0:
             unit["tauntTurns"] -= 1
         unit["dmgTakenThisTurn"] = 0
+        unit["combatTurn"] = session["turn"]
 
     # 선공 우선권 (낭인 만월일섬, 기사 방패 돌파, 선제 각인 1턴)
     priority_ids: set[str] = set()
@@ -1513,9 +1650,15 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
             if enemy and enemy["hp"] > 0:
                 _execute_enemy(enemy, allies, logs)
 
-    # 턴 종료: 도트/재생 + 버프/디버프 1턴 감소
+    # 턴 종료: 도트/재생 + 버프/디버프 1턴 감소 (+ 도트로 보스 처치 시 히든 해금 체크)
     for unit in [*allies, *enemies]:
+        was_alive = unit["hp"] > 0
         _tick_unit_end_of_turn(unit, logs)
+        if was_alive and unit["hp"] <= 0 and not unit.get("isPlayer"):
+            killer_id = unit.get("lastDamagedById")
+            killer = next((a for a in allies if a["id"] == killer_id), None)
+            if killer:
+                _check_hidden_unlocks_on_kill(killer, unit, None, logs, is_pvp=False)
 
     session["pendingActions"] = {}
     human_allies = [a for a in allies if not a.get("isBot") and a.get("userId")]
@@ -1593,12 +1736,34 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
             tp["hp"] = max(1, combatant["hp"] if combatant else tp["hp"])
             tp["stm"] = combatant["stm"] if combatant else tp["stm"]
             tp["inventory"].extend(drop_ids)
-            tp["statsRecord"]["monstersDefeated"] += 3 if session["mode"] == "dungeon" else len(enemies)
+            kill_cnt = (
+                sum(len(w) for w in (get_dungeon_by_id(session["dungeonId"]) or {}).get("stages", []))
+                if session["mode"] == "dungeon"
+                else len(enemies)
+            )
+            tp["statsRecord"]["monstersDefeated"] += kill_cnt
             if session["mode"] == "dungeon":
                 tp["statsRecord"]["dungeonsCleared"] += 1
 
             if session["mode"] == "solo" and any(e["monsterId"] == "orc_chieftain" for e in enemies):
                 tp["statsRecord"]["orcChieftainSolos"] += 1
+
+            # 광전사 누적 처치 50마리 달성 시 히든 [포식자] 해금 / 포식자는 영구 포식 스택 +1/마리
+            if tp["classId"] == "warrior" and tp.get("advancementTier2") == "war_t2_berserker":
+                b_kills = int(tp["statsRecord"].get("berserkerKills", 0)) + kill_cnt
+                tp["statsRecord"]["berserkerKills"] = b_kills
+                set_player(tp)
+                if b_kills >= 50 and combatant and not combatant.get("promotedTo"):
+                    _promote_hidden(combatant, "predator", "광전사 몬스터 처치 50마리 달성", logs)
+                    tp = get_player(uid) or tp
+            elif tp["classId"] == "predator":
+                prev_st = min(500, max(0, int(tp["statsRecord"].get("predatorStacks", 0))))
+                nxt_st = min(500, prev_st + kill_cnt)
+                tp["statsRecord"]["predatorStacks"] = nxt_st
+                if combatant:
+                    combatant["predatorStacks"] = nxt_st
+                if nxt_st > prev_st:
+                    logs.append(f"{tp['name']} [끝없는 포식] 포식 스택 +{nxt_st - prev_st} (현재 {nxt_st}/500 · 물공/체력 +{nxt_st * 0.3:g}%)")
 
             # 고행자 파티 승리 시 신성의 대리인 처치 보상으로도 성자 해금
             if (
@@ -1668,6 +1833,11 @@ def _tick_unit_end_of_turn(unit: dict[str, Any], logs: list[str]) -> None:
         heal = max(1, round(unit["maxHp"] * (unit["regenPct"] / 100.0)))
         unit["hp"] = min(unit["maxHp"], unit["hp"] + heal)
         logs.append(f"{unit['name']} [재생 각인] 체력 +{heal}")
+
+    if unit["hp"] > 0 and int(unit.get("turnStmRegen", 0)) > 0 and unit["stm"] < unit["maxStm"]:
+        s_gain = int(unit["turnStmRegen"])
+        unit["stm"] = min(unit["maxStm"], unit["stm"] + s_gain)
+        logs.append(f"{unit['name']} [신속 각인] 기력 +{s_gain}")
 
     if unit["hp"] > 0 and (unit.get("poisonTurns", 0) > 0 or unit.get("poisonStacks", 0) > 0):
         stacks = int(unit.get("poisonStacks", 0))
@@ -1832,6 +2002,7 @@ def resolve_pvp_round(session: dict[str, Any]) -> dict[str, Any]:
             if u["cooldowns"][k] > 0:
                 u["cooldowns"][k] -= 1
         u["dmgTakenThisTurn"] = 0
+        u["combatTurn"] = session["turn"]
 
     priority_ids: set[str] = set()
     for u in (f1, f2):

@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .game_data import MAX_CHARACTER_SLOTS, MIMIC_CLASS, STARTER_CLASS
+from .game_data import MAX_CHARACTER_SLOTS, MIMIC_CLASS, POISON_KING_CLASS, PREDATOR_CLASS, STARTER_CLASS, get_class_meta
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PLAYERS_FILE = DATA_DIR / "players.json"
@@ -20,6 +20,18 @@ def _ensure_dir() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
+def _promote_raw(raw: dict[str, Any], new_meta: dict[str, Any]) -> None:
+    old_meta = get_class_meta(raw.get("classId"))
+    old_base = old_meta["baseStats"]
+    new_base = new_meta["baseStats"]
+    invested = {k: max(0, int((raw.get("baseStats") or {}).get(k, 0)) - int(old_base.get(k, 0))) for k in new_base}
+    raw["classId"] = new_meta["id"]
+    raw["advancementTier1"] = None
+    raw["advancementTier2"] = None
+    raw["advancementTier3"] = None
+    raw["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
+
+
 def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None, bool]:
     if not raw:
         return None, False
@@ -28,6 +40,21 @@ def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None
         raw["advancementTier1"] = None
         raw["advancementTier2"] = None
         raw["advancementTier3"] = None
+        return raw, True
+    rec = raw.get("statsRecord") or {}
+    if (
+        raw.get("classId") == "archer"
+        and raw.get("advancementTier2") == "arc_t2_hunter"
+        and int(rec.get("hunterPoisonCount", 0)) >= 100
+    ):
+        _promote_raw(raw, POISON_KING_CLASS)
+        return raw, True
+    if (
+        raw.get("classId") == "warrior"
+        and raw.get("advancementTier2") == "war_t2_berserker"
+        and int(rec.get("berserkerKills", 0)) >= 50
+    ):
+        _promote_raw(raw, PREDATOR_CLASS)
         return raw, True
     return raw, False
 

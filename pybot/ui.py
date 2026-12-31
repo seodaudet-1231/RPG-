@@ -197,6 +197,15 @@ def build_status_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
         eng_txt = " · ".join(f"**{e['name']}**" for e in engraved)
         embed.add_field(name=f"각인 ({len(engraved)}/{get_engraving_slot_count(player['level'])})", value=eng_txt, inline=False)
 
+    if player.get("classId") == "predator":
+        p_stacks = min(500, max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0))))
+        bonus_pct = p_stacks * 0.3
+        embed.add_field(
+            name="포식 스택 (끝없는 포식)",
+            value=f"**{p_stacks}/500** (물공 · 최대 체력 **+{bonus_pct:g}%**)",
+            inline=False,
+        )
+
     embed.set_footer(text=f"현재 상한 Lv.{CURRENT_LEVEL_CAP} (최대 Lv.{MAX_LEVEL}) · 각인 Lv.{ENGRAVING_LEVEL_STEP}마다 해금")
     return embed, None
 
@@ -582,11 +591,15 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
             value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*\n고유 스킬: **[코인 토스] · [골드 러시] · [ALL-IN]**",
             inline=False,
         )
-    elif player["classId"] in ("saint", "shaman", "poison_king"):
+    elif player["classId"] in ("saint", "shaman", "poison_king", "predator"):
         sk_names = " · ".join(f"[{s['name']}]" for s in cls["skills"])
+        extra = ""
+        if player["classId"] == "predator":
+            p_stacks = min(500, max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0))))
+            extra = f"\n현재 포식 스택: **{p_stacks}/500** (물공 · 최대 체력 **+{p_stacks * 0.3:g}%**)"
         embed.add_field(
             name=f"{cls['name']} (패시브: {cls['passiveName']})",
-            value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*\n고유 스킬: **{sk_names}**",
+            value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*{extra}\n고유 스킬: **{sk_names}**",
             inline=False,
         )
     elif cls.get("advancements"):
@@ -676,8 +689,11 @@ def _add_skill_buttons(
         row = 0 if i < 3 else 1
         cd = ally["cooldowns"].get(sk["id"], 0)
         is_tbd = sk.get("kind") == "tbd" or sk.get("disabled")
-        disabled = is_tbd or cd > 0 or ally["stm"] < sk.get("stmCost", 0)
-        label = sk["name"] if is_tbd else f"{sk['name']} ({sk.get('stmCost', 0)}{f'·{cd}T' if cd > 0 else ''})"
+        raw_cost = int(sk.get("stmCost", 0))
+        red = float(ally.get("stmCostReducePct", 0.0))
+        stm_cost = max(1, round(raw_cost * max(0.0, 1.0 - red / 100.0))) if raw_cost > 0 and red > 0 else raw_cost
+        disabled = is_tbd or cd > 0 or ally["stm"] < stm_cost
+        label = sk["name"] if is_tbd else f"{sk['name']} ({stm_cost}{f'·{cd}T' if cd > 0 else ''})"
         view.add_item(
             discord.ui.Button(
                 custom_id=f"{custom_prefix}skill_{sk['id']}",
@@ -859,10 +875,11 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
         embed.add_field(name="전리품 드롭", value=", ".join(r["dropNames"]), inline=False)
     if r.get("promotedTo"):
         reason_map = {
-            "도박사": "모험가 상태로 정확히 777 피해 달성",
+            "도박사": "히든이 아닌 직업으로 정확히 777 피해 달성",
             "성자": "신성의 대리인 처치",
             "주술사": "흑마법사 체력 5% 미만 보스 처치",
             "독왕": "사냥꾼 중독 100회 달성",
+            "포식자": "광전사 몬스터 처치 50마리 달성",
             "흉내쟁이": "Lv.30 무직 도달",
         }
         reason = reason_map.get(r["promotedTo"], "특수 조건 달성")
@@ -1108,7 +1125,9 @@ def build_pvp_action_picker_view(session: dict[str, Any], fighter: dict[str, Any
     for i, sk in enumerate((fighter.get("skills") or [])[:6]):
         row = 0 if i < 3 else 1
         cd = fighter["cooldowns"].get(sk["id"], 0)
-        stm_cost = sk.get("stmCost", 0)
+        raw_cost = int(sk.get("stmCost", 0))
+        red = float(fighter.get("stmCostReducePct", 0.0))
+        stm_cost = max(1, round(raw_cost * max(0.0, 1.0 - red / 100.0))) if raw_cost > 0 and red > 0 else raw_cost
         disabled = bool(sk.get("disabled")) or cd > 0 or fighter["stm"] < stm_cost
         label = sk["name"]
         if cd > 0:

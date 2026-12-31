@@ -38,7 +38,7 @@ from .combat import (
 from .formulas import (
     compute_derived_stats,
     create_new_player,
-    ensure_mimic_promotion,
+    ensure_hidden_promotions,
     get_engraving_slot_count,
     reset_player_stats,
 )
@@ -171,7 +171,7 @@ class FantasyRpgBot(discord.Client):
                 ephemeral=True,
             )
             return None
-        if ensure_mimic_promotion(p):
+        if ensure_hidden_promotions(p):
             d = compute_derived_stats(p)
             p["hp"] = d["maxHp"]
             p["stm"] = d["maxStm"]
@@ -646,10 +646,11 @@ class FantasyRpgBot(discord.Client):
             allowed = item.get("allowedClasses")
             compat_map = {
                 "mimic": ("adventurer",),
-                "gambler": ("adventurer",),
+                "gambler": ("adventurer", "warrior", "archer", "mage", "priest"),
                 "saint": ("adventurer", "priest"),
                 "shaman": ("adventurer", "mage"),
                 "poison_king": ("adventurer", "archer"),
+                "predator": ("adventurer", "warrior"),
             }
             compat = compat_map.get(player["classId"], ())
             if allowed and player["classId"] not in allowed and not any(c in allowed for c in compat):
@@ -760,7 +761,7 @@ class FantasyRpgBot(discord.Client):
             if player["classId"] != STARTER_CLASS["id"]:
                 if player["classId"] == "mimic":
                     await interaction.response.send_message("Lv.30 도달로 [흉내쟁이]가 되어 일반 전직을 진행할 수 없습니다.", ephemeral=True)
-                elif player["classId"] in ("gambler", "saint", "shaman", "poison_king"):
+                elif player["classId"] in ("gambler", "saint", "shaman", "poison_king", "predator"):
                     await interaction.response.send_message("히든 직업 상태에서는 일반 전직을 진행할 수 없습니다.", ephemeral=True)
                 else:
                     await interaction.response.send_message("이미 1차 전직을 완료했습니다.", ephemeral=True)
