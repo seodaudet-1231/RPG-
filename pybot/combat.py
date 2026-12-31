@@ -971,6 +971,56 @@ def _execute_skill(
         logs.append(f"{actor['name']} [망령의 저주] -> {target['name']} 화상·빙결·마비·맹독 부여 (각 {turns}턴)")
         return
 
+    # 망자 3스킬: 영혼 수확 (200% 물리 피해 + 상대 상태이상 1개당 +80%, 최대 600%)
+    if kind == "undead_reap":
+        living_enemies = [e for e in enemies if e["hp"] > 0]
+        target = next((e for e in living_enemies if e["id"] == preferred_target_id), None) or (living_enemies[0] if living_enemies else None)
+        if not target:
+            return
+        status_cnt = sum([
+            1 if target.get("burnTurns", 0) > 0 else 0,
+            1 if target.get("freezeTurns", 0) > 0 else 0,
+            1 if target.get("paralyzeTurns", 0) > 0 else 0,
+            1 if (target.get("poisonTurns", 0) > 0 or int(target.get("poisonStacks", 0)) > 0) else 0,
+            1 if target.get("tornSoulTurns", 0) > 0 else 0,
+        ])
+        base_mult = float(skill.get("multiplier", 2.0))
+        bonus_mult = float(skill.get("bonusPerStatusPct", 80)) / 100.0
+        mult = base_mult + status_cnt * bonus_mult
+        pre_kill_hp = actor["hp"]
+        res = resolve_damage(
+            raw_power=actor["physPower"],
+            target_def=target["def"],
+            target_dodge_pct=target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0,
+            target_def_down_pct=_get_def_down_pct(target),
+            target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
+            ignore_def_pct=float(actor.get("ignoreDefBonusPct", 0.0)),
+            attacker_atk_down_pct=_get_atk_down_pct(actor, "physical"),
+            crit_chance=actor["critChance"],
+            crit_damage=actor["critDamage"],
+            extra_crit_chance=actor["critChanceBonus"] if actor.get("buffTurns", 0) > 0 else 0,
+            extra_crit_damage=actor["critDmgBonus"] if actor.get("buffTurns", 0) > 0 else 0,
+            attacker_dmg_buff_pct=actor["damageBuffPct"] if actor.get("buffTurns", 0) > 0 else 0,
+            multiplier=mult,
+        )
+        if res["dodged"]:
+            logs.append(f"{actor['name']} [영혼 수확] -> {target['name']} 회피!")
+            return
+        hit_dmg = _apply_conditional_dmg_mods(actor, target, res["damage"], skill)
+        mit = apply_damage_with_mitigation(target, hit_dmg)
+        target["lastDamagedById"] = actor["id"]
+        crit_txt = " 치명타!" if res["isCrit"] else ""
+        if status_cnt > 0:
+            label = f"영혼 수확 · 상태이상 {status_cnt}개({round(mult * 100)}%)"
+        else:
+            label = f"영혼 수확 ({round(mult * 100)}%)"
+        logs.append(f"{actor['name']} [{label}] -> {target['name']} {mit['hpLost']}{crit_txt}")
+        _hit_reactions(actor, target, mit)
+        _on_hit_engravings(actor, target, mit["hpLost"])
+        if target["hp"] <= 0:
+            _check_hidden_unlocks_on_kill(actor, target, skill, logs, is_pvp=is_pvp, hp_snapshot=pre_kill_hp)
+        return
+
     # 비숍 신의 가호 / 주교 후보 격려의 기도
     if kind == "party_buff":
         stm_gain = int(skill.get("restoreStm", 0))
