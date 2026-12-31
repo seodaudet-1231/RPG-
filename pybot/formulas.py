@@ -7,6 +7,7 @@ import random
 from typing import Any
 
 from .game_data import (
+    CLASS_EQUIP_COMPAT,
     CURRENT_LEVEL_CAP,
     DEFENSE_CURVE_CONSTANT,
     ENHANCE_LEVEL_PCT_PER_STEP,
@@ -14,12 +15,15 @@ from .game_data import (
     ENHANCE_TABLE,
     ENGRAVING_LEVEL_STEP,
     EQUIP_SLOTS,
+    HIDDEN_CLASS_IDS,
     MAX_ENGRAVING_SLOTS,
     MAX_ENHANCE_LEVEL,
     MIMIC_CLASS,
     PARTY_BOT_NAMES,
     POISON_KING_CLASS,
     PREDATOR_CLASS,
+    RARE_CLASS_IDS,
+    RARE_UNLOCK_REQ,
     START_STAT_POINTS,
     STAT_POINTS_PER_LEVEL,
     STAT_RESET_COST_PER_LEVEL,
@@ -32,6 +36,8 @@ from .game_data import (
     get_material_by_id,
     get_monster_by_id,
     get_recipe_by_id,
+    is_hidden_class,
+    is_rare_class,
 )
 
 
@@ -90,12 +96,11 @@ def get_advancement_stat_bonus(player: dict[str, Any]) -> dict[str, int]:
 
 
 def get_unlocked_skills(player_or_class_id: dict[str, Any] | str, level: int = 1) -> list[dict[str, Any]]:
-    """현재 단계 직업(0차/1차/2차/히든)의 고유 스킬을 반환."""
-    hidden_ids = {"mimic", "gambler", "saint", "shaman", "poison_king", "predator"}
+    """현재 단계 직업(0차/1차/2차/희귀/히든)의 고유 스킬을 반환."""
     if isinstance(player_or_class_id, dict):
         player = player_or_class_id
         cid = player["classId"]
-        if cid in hidden_ids:
+        if cid in HIDDEN_CLASS_IDS or cid in RARE_CLASS_IDS:
             return list(get_class_meta(cid)["skills"])[:3]
         nodes = get_active_advancement_nodes(player)
         # 가장 높은 전직 노드(예: 2차)에 전용 3스킬이 있으면 해당 3스킬로 교체
@@ -308,11 +313,16 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
     bonus_cc += float(eng["critChance"])
     bonus_cd += float(eng["critDamage"])
 
-    # 히든 직업 패시브 스탯 보정 (주술사 등가교환 / 포식자 영구 스택 성장)
-    if player.get("classId") == "shaman":
+    # 희귀 · 히든 직업 패시브 스탯 보정
+    cid = player.get("classId")
+    if cid == "undead":
+        hp_pct += 15.0
+        phys_pct += 12.0
+        mag_pct += 12.0
+    elif cid == "shaman":
         hp_pct -= 20.0
         mag_pct += 25.0
-    elif player.get("classId") == "predator":
+    elif cid == "predator":
         p_stacks = max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0)))
         if p_stacks > 0:
             hp_pct += p_stacks * 0.1
@@ -384,6 +394,7 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
             "hunterPoisonCount": 0,
             "berserkerKills": 0,
             "predatorStacks": 0,
+            "adventurerDeaths": 0,
         },
     }
     d = compute_derived_stats(player)
@@ -422,6 +433,7 @@ def _base_combatant_status() -> dict[str, Any]:
         "burnTurns": 0,
         "freezeTurns": 0,
         "paralyzeTurns": 0,
+        "tornSoulTurns": 0,
         "nextAtkModPct": 0,
         "cooldowns": {},
     }
@@ -434,6 +446,9 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
     cid = player["classId"]
     heal_bonus = float(eng["healBonusPct"]) + (40.0 if cid == "saint" else 0.0)
     shield_bonus = 40.0 if cid == "saint" else 0.0
+    stm_cost_reduce = float(eng["stmCostReducePct"])
+    lifesteal_bonus = float(eng["lifestealBonusPct"]) + (12.0 if cid == "undead" else 0.0)
+    undying = bool(eng["undying"]) or (cid == "undead")
     ignore_def_bonus = float(eng["ignoreDefBonusPct"])
     regen_pct = float(eng["regenPct"]) + (6.0 if cid == "saint" else 0.0)
     status_proc_bonus = 0.20 if cid == "shaman" else 0.0
@@ -469,15 +484,15 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
         "basicAtkStmBonus": int(eng["basicAtkStmBonus"]),
         "healBonusPct": heal_bonus,
         "shieldBonusPct": shield_bonus,
-        "lifestealBonusPct": float(eng["lifestealBonusPct"]),
+        "lifestealBonusPct": lifesteal_bonus,
         "ignoreDefBonusPct": ignore_def_bonus,
         "regenPct": regen_pct,
         "firstTurnPriority": bool(eng["firstTurnPriority"]),
-        "undying": bool(eng["undying"]),
+        "undying": undying,
         "undyingUsed": False,
         "executeBonusPct": float(eng["executeBonusPct"]),
         "firstTurnDmgPct": float(eng["firstTurnDmgPct"]),
-        "stmCostReducePct": float(eng["stmCostReducePct"]),
+        "stmCostReducePct": stm_cost_reduce,
         "startShieldPct": float(eng["startShieldPct"]),
         "turnStmRegen": int(eng["turnStmRegen"]),
         "lowHpDmgPct": float(eng["lowHpDmgPct"]),
@@ -557,8 +572,8 @@ def resolve_turn_order(allies: list[dict[str, Any]], enemies: list[dict[str, Any
     units = [u for u in [*allies, *enemies] if u["hp"] > 0]
     units.sort(
         key=lambda u: (
-            1 if u.get("freezeTurns", 0) > 0 else 0,
-            0 if (u["id"] in p_ids and u.get("freezeTurns", 0) <= 0) else 1,
+            1 if (u.get("freezeTurns", 0) > 0 or u.get("tornSoulTurns", 0) > 0) else 0,
+            0 if (u["id"] in p_ids and u.get("freezeTurns", 0) <= 0 and u.get("tornSoulTurns", 0) <= 0) else 1,
             -u["agi"],
             0 if u["isPlayer"] else 1,
             u["id"],
@@ -658,6 +673,17 @@ def apply_damage_with_mitigation(target: dict[str, Any], incoming_damage: int) -
     }
 
 
+def can_equip_item(player: dict[str, Any], item: dict[str, Any]) -> bool:
+    allowed = item.get("allowedClasses")
+    if not allowed:
+        return True
+    cid = player.get("classId", "")
+    if cid in allowed:
+        return True
+    compat = CLASS_EQUIP_COMPAT.get(cid, ())
+    return any(c in allowed for c in compat)
+
+
 def _promote_player_record_hidden(player: dict[str, Any], new_meta: dict[str, Any]) -> None:
     old_meta = get_class_meta(player.get("classId"))
     old_base = old_meta["baseStats"]
@@ -668,6 +694,21 @@ def _promote_player_record_hidden(player: dict[str, Any], new_meta: dict[str, An
     player["advancementTier2"] = None
     player["advancementTier3"] = None
     player["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
+
+
+def ensure_rare_promotions(player: dict[str, Any]) -> str | None:
+    """모험가(0차) 특수 행동 조건을 달성했으면 희귀 직업으로 자동 각성하고 직업명을 반환한다."""
+    if player.get("classId") != STARTER_CLASS["id"]:
+        return None
+    rec = player.get("statsRecord") or {}
+    if int(rec.get("adventurerDeaths", 0)) < RARE_UNLOCK_REQ["undead_deaths"]:
+        return None
+    new_meta = get_class_meta("undead")
+    _promote_player_record_hidden(player, new_meta)
+    d = compute_derived_stats(player)
+    player["hp"] = d["maxHp"]
+    player["stm"] = d["maxStm"]
+    return new_meta["name"]
 
 
 def ensure_mimic_promotion(player: dict[str, Any]) -> bool:
@@ -682,8 +723,10 @@ def ensure_mimic_promotion(player: dict[str, Any]) -> bool:
 
 
 def ensure_hidden_promotions(player: dict[str, Any]) -> bool:
-    """누적 조건이 이미 충족된 히든 전직(흉내쟁이/독왕/포식자)을 즉시 반영한다."""
+    """누적 조건이 이미 충족된 히든/희귀 전직을 즉시 반영한다."""
     if ensure_mimic_promotion(player):
+        return True
+    if ensure_rare_promotions(player):
         return True
     rec = player.get("statsRecord") or {}
     if (

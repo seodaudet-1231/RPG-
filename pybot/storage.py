@@ -7,7 +7,20 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .game_data import EQUIP_SLOTS, MAX_CHARACTER_SLOTS, MIMIC_CLASS, POISON_KING_CLASS, PREDATOR_CLASS, STARTER_CLASS, get_class_meta
+from .game_data import (
+    EQUIP_SLOTS,
+    MAX_CHARACTER_SLOTS,
+    MIMIC_CLASS,
+    POISON_KING_CLASS,
+    PREDATOR_CLASS,
+    RARE_UNLOCK_REQ,
+    START_STAT_POINTS,
+    STAT_POINTS_PER_LEVEL,
+    STARTER_CLASS,
+    get_class_meta,
+)
+
+_REMOVED_RARE_CLASS_IDS = {"rune_knight", "windrunner", "chronomancer", "bard"}
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PLAYERS_FILE = DATA_DIR / "players.json"
@@ -69,17 +82,31 @@ def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None
         "hunterPoisonCount",
         "berserkerKills",
         "predatorStacks",
+        "adventurerDeaths",
     ):
         if key not in rec:
             rec[key] = 0
             changed = True
 
-    if raw.get("classId") == STARTER_CLASS["id"] and int(raw.get("level", 1)) >= 30:
-        raw["classId"] = MIMIC_CLASS["id"]
+    if raw.get("classId") in _REMOVED_RARE_CLASS_IDS:
+        raw["classId"] = STARTER_CLASS["id"]
+        raw["baseStats"] = dict(STARTER_CLASS["baseStats"])
+        raw["statPoints"] = (max(1, int(raw.get("level", 1))) - 1) * STAT_POINTS_PER_LEVEL + START_STAT_POINTS
         raw["advancementTier1"] = None
         raw["advancementTier2"] = None
         raw["advancementTier3"] = None
-        return raw, True
+        changed = True
+
+    if raw.get("classId") == STARTER_CLASS["id"]:
+        if int(raw.get("level", 1)) >= 30:
+            raw["classId"] = MIMIC_CLASS["id"]
+            raw["advancementTier1"] = None
+            raw["advancementTier2"] = None
+            raw["advancementTier3"] = None
+            return raw, True
+        if int(rec.get("adventurerDeaths", 0)) >= RARE_UNLOCK_REQ["undead_deaths"]:
+            _promote_raw(raw, get_class_meta("undead"))
+            return raw, True
     if (
         raw.get("classId") == "archer"
         and raw.get("advancementTier2") == "arc_t2_hunter"

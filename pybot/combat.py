@@ -10,6 +10,7 @@ from .formulas import (
     apply_damage_with_mitigation,
     compute_derived_stats,
     create_ai_ally_combatant,
+    ensure_rare_promotions,
     grant_exp,
     monster_to_combatant,
     player_to_combatant,
@@ -17,6 +18,8 @@ from .formulas import (
     resolve_turn_order,
 )
 from .game_data import (
+    HIDDEN_CLASS_IDS,
+    RARE_UNLOCK_REQ,
     STARTER_CLASS,
     get_class_meta,
     get_consumable_by_id,
@@ -24,6 +27,7 @@ from .game_data import (
     get_equipment_by_id,
     get_material_by_id,
     get_monster_by_id,
+    is_rare_class,
 )
 from .storage import get_player, set_player
 
@@ -332,6 +336,13 @@ def _get_atk_down_pct(unit: dict[str, Any], damage_type: str | None = None) -> f
     return min(80.0, float(pct))
 
 
+def _get_def_down_pct(target: dict[str, Any]) -> float:
+    pct = float(target["defDownPct"]) if target.get("defDownTurns", 0) > 0 else 0.0
+    if target.get("tornSoulTurns", 0) > 0:
+        pct = max(pct, 50.0)
+    return min(90.0, pct)
+
+
 def _try_apply_stun(target: dict[str, Any], chance: float, turns: int, logs: list[str], bonus: float = 0.0) -> None:
     if random.random() >= min(1.0, chance + bonus):
         return
@@ -344,6 +355,10 @@ def _apply_debuffs(actor: dict[str, Any], target: dict[str, Any], skill: dict[st
         target["defDownTurns"] = max(target.get("defDownTurns", 0), skill["defDownTurns"])
         target["defDownPct"] = max(target.get("defDownPct", 0), skill["defDownPct"])
         logs.append(f"{target['name']} 방어력 -{skill['defDownPct']}% ({skill['defDownTurns']}턴)")
+
+    if skill.get("tornSoulTurns"):
+        target["tornSoulTurns"] = max(target.get("tornSoulTurns", 0), int(skill["tornSoulTurns"]))
+        logs.append(f"{target['name']} 뜯긴 영혼 ({skill['tornSoulTurns']}턴 · 방어력 -50% · 선공 불가)")
 
     if skill.get("atkDownTurns") and skill.get("atkDownPct"):
         target["atkDownTurns"] = max(target.get("atkDownTurns", 0), skill["atkDownTurns"])
@@ -404,6 +419,9 @@ def _promote_hidden(actor: dict[str, Any], new_class_id: str, reason_text: str, 
         actor["seepingPoison"] = True
     elif new_class_id == "predator":
         actor["predatorStacks"] = max(0, int(actor.get("predatorStacks", 0)))
+    elif new_class_id == "undead":
+        actor["lifestealBonusPct"] = float(actor.get("lifestealBonusPct", 0.0)) + 12.0
+        actor["undying"] = True
 
     tp = get_player(actor["userId"])
     if tp:
@@ -416,7 +434,10 @@ def _promote_hidden(actor: dict[str, Any], new_class_id: str, reason_text: str, 
         tp["advancementTier3"] = None
         tp["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
         set_player(tp)
-    logs.append(f"★ {reason_text} — {actor['name']}이(가) 히든 직업 [{new_meta['name']}](으)로 전직했습니다!")
+    if is_rare_class(new_class_id):
+        logs.append(f"✨ {reason_text} — {actor['name']}이(가) 희귀 직업 [{new_meta['name']}](으)로 각성했습니다!")
+    else:
+        logs.append(f"★ {reason_text} — {actor['name']}이(가) 히든 직업 [{new_meta['name']}](으)로 전직했습니다!")
 
 
 def _add_predator_stack(actor: dict[str, Any], amount: int, logs: list[str], *, source: str = "끝없는 포식") -> int:
@@ -548,9 +569,6 @@ def _apply_ammo_status(ammo: dict[str, Any] | None, target: dict[str, Any], logs
         logs.append(f"{target['name']} [{ammo['name']}] 마비 (2턴 · 30% 공격 불가)")
 
 
-_HIDDEN_CLASS_IDS = {"mimic", "gambler", "saint", "shaman", "poison_king", "predator"}
-
-
 def _calc_stm_cost(actor: dict[str, Any], skill: dict[str, Any]) -> int:
     cost = int(skill.get("stmCost", 0))
     if cost <= 0:
@@ -594,7 +612,7 @@ def _check_gambler_unlock(
         return
     if dealt_dmg != 777 and raw_dmg != 777:
         return
-    if actor.get("classId") not in _HIDDEN_CLASS_IDS and not actor.get("isBot") and actor.get("userId"):
+    if actor.get("classId") not in HIDDEN_CLASS_IDS and not actor.get("isBot") and actor.get("userId"):
         old_meta = get_class_meta(actor.get("classId"))
         new_meta = get_class_meta("gambler")
         actor["classId"] = "gambler"
@@ -603,7 +621,7 @@ def _check_gambler_unlock(
         actor["promotedTo"] = "도박사"
         actor["skills"] = list(new_meta["skills"])
         tp = get_player(actor["userId"])
-        if tp and tp.get("classId") not in _HIDDEN_CLASS_IDS:
+        if tp and tp.get("classId") not in HIDDEN_CLASS_IDS:
             old_base = old_meta["baseStats"]
             new_base = new_meta["baseStats"]
             invested = {k: max(0, int(tp["baseStats"].get(k, 0)) - int(old_base.get(k, 0))) for k in new_base}
@@ -709,7 +727,7 @@ def _execute_skill(
             return
         raw_power = max(actor["physPower"], actor["magPower"])
         atk_down = _get_atk_down_pct(actor)
-        target_def_down = target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0
+        target_def_down = _get_def_down_pct(target)
         target_dodge = target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0
         target_vuln = target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0
         extra_cc = actor["critChanceBonus"] if actor.get("buffTurns", 0) > 0 else 0
@@ -856,6 +874,7 @@ def _execute_skill(
                 a["burnTurns"] = 0
                 a["freezeTurns"] = 0
                 a["paralyzeTurns"] = 0
+                a["tornSoulTurns"] = 0
                 a["atkDownTurns"] = 0
                 a["defDownTurns"] = 0
             logs.append(f"{actor['name']} [{skill['name']}] -> {a['name']} 회복+{heal}{f', 보호막+{sh}' if sh else ''}")
@@ -882,7 +901,7 @@ def _execute_skill(
             raw_power=actor["magPower"],
             target_def=target["def"],
             target_dodge_pct=target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0,
-            target_def_down_pct=target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0,
+            target_def_down_pct=_get_def_down_pct(target),
             target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
             ignore_def_pct=float(actor.get("ignoreDefBonusPct", 0.0)),
             attacker_atk_down_pct=_get_atk_down_pct(actor, "magical"),
@@ -921,18 +940,41 @@ def _execute_skill(
         _check_hidden_unlocks_on_kill(actor, target, skill, logs, is_pvp=is_pvp)
         return
 
+    # 망자 2스킬: 망령의 저주 (체력 20% 소모 + 상대에게 화상·빙결·마비·맹독 부여)
+    if kind == "undead_curse":
+        living_enemies = [e for e in enemies if e["hp"] > 0]
+        target = next((e for e in living_enemies if e["id"] == preferred_target_id), None) or (living_enemies[0] if living_enemies else None)
+        if not target:
+            return
+        target["burnTurns"] = max(target.get("burnTurns", 0), 2)
+        target["freezeTurns"] = max(target.get("freezeTurns", 0), 2)
+        target["paralyzeTurns"] = max(target.get("paralyzeTurns", 0), 2)
+        target["poisonTurns"] = max(target.get("poisonTurns", 0), 2)
+        target["poisonPct"] = max(float(target.get("poisonPct", 0.0)), 5.0)
+        target["lastDamagedById"] = actor["id"]
+        logs.append(f"{actor['name']} [망령의 저주] -> {target['name']} 화상·빙결·마비·맹독 부여 (각 2턴)")
+        return
+
     # 비숍 신의 가호 / 주교 후보 격려의 기도
     if kind == "party_buff":
+        stm_gain = int(skill.get("restoreStm", 0))
         for a in [x for x in allies if x["hp"] > 0]:
             _apply_buff_stats(a, skill)
-            sh = 0
             if skill.get("shieldMaxHpPct"):
                 sh = _calc_shield(actor, a["maxHp"] * (skill["shieldMaxHpPct"] / 100.0))
                 a["shield"] += sh
-        logs.append(
-            f"{actor['name']} [{skill['name']}] 아군 전원 {skill.get('buffTurns', 2)}턴 버프 "
-            f"(피해+{skill.get('damageBuffPct', 0)}% 치확+{skill.get('critChanceBonus', 0)}% 보호막+{skill.get('shieldMaxHpPct', 0)}%)"
-        )
+            if stm_gain > 0:
+                a["stm"] = min(a["maxStm"], a["stm"] + stm_gain)
+        extra = []
+        if skill.get("damageBuffPct"):
+            extra.append(f"피해+{skill['damageBuffPct']}%")
+        if skill.get("critChanceBonus"):
+            extra.append(f"치확+{skill['critChanceBonus']}%")
+        if skill.get("shieldMaxHpPct"):
+            extra.append(f"보호막+{skill['shieldMaxHpPct']}%")
+        if stm_gain > 0:
+            extra.append(f"기력+{stm_gain}")
+        logs.append(f"{actor['name']} [{skill['name']}] 아군 전원 {skill.get('buffTurns', 2)}턴 버프 ({' '.join(extra)})")
         return
 
     # 독왕 1스킬: 독무보 (80% 회피 + 중독 1스택)
@@ -967,7 +1009,7 @@ def _execute_skill(
             raw_power=actor["physPower"],
             target_def=target["def"],
             target_dodge_pct=0,
-            target_def_down_pct=target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0,
+            target_def_down_pct=_get_def_down_pct(target),
             target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
             ignore_def_pct=min(90.0, float(actor.get("ignoreDefBonusPct", 0.0)) + ammo_ign),
             attacker_atk_down_pct=_get_atk_down_pct(actor, "physical"),
@@ -1016,7 +1058,7 @@ def _execute_skill(
             raw_power=actor["physPower"],
             target_def=target["def"],
             target_dodge_pct=target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0,
-            target_def_down_pct=target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0,
+            target_def_down_pct=_get_def_down_pct(target),
             target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
             ignore_def_pct=float(actor.get("ignoreDefBonusPct", 0.0)),
             attacker_atk_down_pct=_get_atk_down_pct(actor, "physical"),
@@ -1110,7 +1152,7 @@ def _execute_skill(
         if not target:
             return
         atk_down = _get_atk_down_pct(actor)
-        target_def_down = target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0
+        target_def_down = _get_def_down_pct(target)
         target_dodge = target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0
         target_vuln = target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0
         extra_cc = actor["critChanceBonus"] if actor.get("buffTurns", 0) > 0 else 0
@@ -1293,7 +1335,7 @@ def _execute_skill(
                 raw_power=raw_power,
                 target_def=target["def"],
                 target_dodge_pct=target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0,
-                target_def_down_pct=target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0,
+                target_def_down_pct=_get_def_down_pct(target),
                 target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
                 ignore_def_pct=min(90.0, float(skill.get("ignoreDefPct", 0)) + float(actor.get("ignoreDefBonusPct", 0.0)) + ammo_ign),
                 attacker_atk_down_pct=_get_atk_down_pct(actor, dmg_type),
@@ -1403,7 +1445,7 @@ def _execute_human_action(
             raw_power=raw_pow,
             target_def=target["def"],
             target_dodge_pct=target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0,
-            target_def_down_pct=target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0,
+            target_def_down_pct=_get_def_down_pct(target),
             target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
             ignore_def_pct=min(90.0, float(actor.get("ignoreDefBonusPct", 0.0)) + ammo_ign),
             attacker_atk_down_pct=_get_atk_down_pct(actor, basic_dmg_type),
@@ -1536,7 +1578,7 @@ def _execute_ai_ally(bot: dict[str, Any], allies: list[dict[str, Any]], enemies:
     res = resolve_damage(
         raw_power=bot["magPower"] if bot["magPower"] > bot["physPower"] else bot["physPower"],
         target_def=target["def"],
-        target_def_down_pct=target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0,
+        target_def_down_pct=_get_def_down_pct(target),
         attacker_atk_down_pct=_get_atk_down_pct(bot),
         crit_chance=bot["critChance"],
         crit_damage=bot["critDamage"],
@@ -1565,7 +1607,7 @@ def _execute_enemy(enemy: dict[str, Any], allies: list[dict[str, Any]], logs: li
             raw_power=enemy["magPower"] if dmg_type == "magical" else enemy["physPower"],
             target_def=target["def"],
             target_dodge_pct=target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0,
-            target_def_down_pct=target["defDownPct"] if target.get("defDownTurns", 0) > 0 else 0,
+            target_def_down_pct=_get_def_down_pct(target),
             target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
             attacker_atk_down_pct=_get_atk_down_pct(enemy),
             crit_chance=enemy["critChance"],
@@ -1645,12 +1687,12 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
     for a in allies:
         if a.get("isBot") or not a.get("userId") or a["hp"] <= 0:
             continue
-        if session["turn"] == 1 and a.get("firstTurnPriority") and a.get("freezeTurns", 0) <= 0:
+        if session["turn"] == 1 and a.get("firstTurnPriority") and a.get("freezeTurns", 0) <= 0 and a.get("tornSoulTurns", 0) <= 0:
             priority_ids.add(a["id"])
         act = action_by_user.get(a["userId"], "attack")
         if act.startswith("skill_"):
             sk = next((s for s in a.get("skills", []) if s["id"] == act[6:]), None)
-            if sk and sk.get("priorityMove") and a.get("freezeTurns", 0) <= 0:
+            if sk and sk.get("priorityMove") and a.get("freezeTurns", 0) <= 0 and a.get("tornSoulTurns", 0) <= 0:
                 priority_ids.add(a["id"])
 
     order = resolve_turn_order(allies, enemies, priority_ids)
@@ -1693,6 +1735,7 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
 
     # 전멸 체크
     if all(a["hp"] <= 0 for a in allies) or (human_allies and all(a["hp"] <= 0 for a in human_allies)):
+        promoted_to: str | None = None
         for ha in human_allies:
             p = get_player(ha["userId"])
             if not p:
@@ -1700,9 +1743,17 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
             d = compute_derived_stats(p)
             p["hp"] = max(1, round(d["maxHp"] * 0.25))
             p["stm"] = max(10, round(d["maxStm"] * 0.5))
+            if p.get("classId") == STARTER_CLASS["id"]:
+                rec = p.setdefault("statsRecord", {})
+                rec["adventurerDeaths"] = int(rec.get("adventurerDeaths", 0)) + 1
+                promoted_name = ensure_rare_promotions(p)
+                if promoted_name:
+                    logs.append(f"✨ 모험가 패배 {RARE_UNLOCK_REQ['undead_deaths']}회 달성 — {p['name']}이(가) 희귀 직업 [{promoted_name}](으)로 각성했습니다!")
+                    if str(ha["userId"]) == str(session.get("ownerId")):
+                        promoted_to = promoted_name
             set_player(p)
         _unregister_session(session)
-        return {"status": "defeat", "logs": logs}
+        return {"status": "defeat", "logs": logs, "promotedTo": promoted_to}
 
     # 구간 클리어 / 최종 승리
     if all(e["hp"] <= 0 for e in enemies):
@@ -1913,7 +1964,7 @@ def _tick_unit_end_of_turn(unit: dict[str, Any], logs: list[str]) -> None:
         logs.append(f"{unit['name']} 화상 피해 -{bdmg}")
         unit["burnTurns"] -= 1
 
-    for field in ("stunTurns", "freezeTurns", "paralyzeTurns", "atkDownTurns", "defDownTurns"):
+    for field in ("stunTurns", "freezeTurns", "paralyzeTurns", "tornSoulTurns", "atkDownTurns", "defDownTurns"):
         if unit.get(field, 0) > 0:
             unit[field] -= 1
             if unit[field] == 0:
@@ -2060,7 +2111,7 @@ def resolve_pvp_round(session: dict[str, Any]) -> dict[str, Any]:
 
     priority_ids: set[str] = set()
     for u in (f1, f2):
-        if u["hp"] <= 0 or u.get("freezeTurns", 0) > 0:
+        if u["hp"] <= 0 or u.get("freezeTurns", 0) > 0 or u.get("tornSoulTurns", 0) > 0:
             continue
         if session["turn"] == 1 and u.get("firstTurnPriority"):
             priority_ids.add(u["id"])

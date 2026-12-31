@@ -13,6 +13,7 @@ from .combat import get_selected_target
 from .formulas import (
     bar,
     can_afford_materials,
+    can_equip_item,
     compute_derived_stats,
     format_bonus_dict,
     format_equip_bonuses,
@@ -28,6 +29,7 @@ from .formulas import (
 )
 from .game_data import (
     ADVANCEMENT_LEVELS,
+    CLASS_RARITY_LABELS,
     CLASSES,
     COLORS,
     CONSUMABLES,
@@ -46,16 +48,20 @@ from .game_data import (
     MAX_LEVEL,
     MONSTERS,
     PARTY_BOT_NAMES,
+    RARE_CLASSES,
     SLOT_LABELS,
     STARTER_CLASS,
     STAT_KEYS,
     STAT_META,
     get_class_meta,
+    get_class_rarity,
     get_dungeon_by_id,
     get_engraving_by_id,
     get_equipment_by_id,
     get_equipment_set_by_id,
     get_material_by_id,
+    is_hidden_class,
+    is_rare_class,
 )
 
 
@@ -176,9 +182,11 @@ def build_status_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
         if is_capped
         else f"EXP  {bar(player['exp'], player['expToNext'], 12)} {player['exp']}/{player['expToNext']}"
     )
+    rarity = get_class_rarity(player["classId"])
+    rarity_badge = f"[{CLASS_RARITY_LABELS[rarity]}] " if rarity in ("rare", "hidden") else ""
     embed = discord.Embed(
         color=meta.get("color", COLORS["primary"]),
-        title=f"[슬롯 {player.get('slotIndex', 0) + 1}] {player['name']} — Lv.{player['level']} {disp}",
+        title=f"[슬롯 {player.get('slotIndex', 0) + 1}] {player['name']} — Lv.{player['level']} {rarity_badge}{disp}",
         description=(
             "```\n"
             f"HP   {bar(player['hp'], d['maxHp'], 12)} {player['hp']}/{d['maxHp']}\n"
@@ -393,11 +401,16 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
             item = get_equipment_by_id(iid)
             if not item:
                 continue
+            desc = format_equip_bonuses(item)
+            if player["level"] < item["levelReq"]:
+                desc = f"[Lv.{item['levelReq']} 필요] {desc}"
+            elif not can_equip_item(player, item):
+                desc = f"[착용 불가] {desc}"
             equip_opts.append(
-                discord.SelectOption(
+                discord.ui.SelectOption(
                     label=f"{item['name']} ({SLOT_LABELS[item['slot']]} · Lv.{item['levelReq']})"[:100],
                     value=iid,
-                    description=format_equip_bonuses(item)[:100],
+                    description=desc[:100],
                 )
             )
             sell_opts.append(
@@ -510,8 +523,10 @@ def build_shop_view(player: dict[str, Any], tab: str = "weapon") -> tuple[discor
 def build_skills_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View | None]:
     meta = get_class_meta(player["classId"])
     disp = get_display_class_name(player)
+    rarity = get_class_rarity(player["classId"])
+    rarity_badge = f"[{CLASS_RARITY_LABELS[rarity]}] " if rarity in ("rare", "hidden") else ""
     skills = get_unlocked_skills(player)
-    embed = discord.Embed(color=meta.get("color", COLORS["primary"]), title=f"{disp} ({meta['role']}) — 보유 스킬")
+    embed = discord.Embed(color=meta.get("color", COLORS["primary"]), title=f"{rarity_badge}{disp} ({meta['role']}) — 보유 스킬")
     if meta.get("passiveName"):
         embed.add_field(name=f"패시브 · {meta['passiveName']}", value=meta["passiveSummary"], inline=False)
     for idx, s in enumerate(skills, 1):
@@ -530,17 +545,34 @@ def build_classes_view(player: dict[str, Any], preview_class_id: str | None = No
     meta = get_class_meta(target_id)
     bs = meta["baseStats"]
     is_current = target_id == player["classId"]
+    rarity = get_class_rarity(target_id)
+    rarity_badge = f"[{CLASS_RARITY_LABELS[rarity]}] " if rarity in ("rare", "hidden") else ""
 
     embed = discord.Embed(
         color=meta.get("color", COLORS["primary"]),
-        title=f"{meta['name']} ({meta['role']}){' — 현재 직업' if is_current else ''}",
+        title=f"{rarity_badge}{meta['name']} ({meta['role']}){' — 현재 직업' if is_current else ''}",
         description=(
             f"{meta['description']}\n\n"
             f"기본 스탯: 물공 {bs['physAtk']} · 마공 {bs['magAtk']} · 체력 {bs['vit']} · 방어 {bs['def']} · 민첩 {bs['agi']} · 기력 {bs['stm']}"
         ),
     )
-    if is_current and meta.get("passiveName"):
+    if (is_current or rarity == "rare") and meta.get("passiveName"):
         embed.add_field(name=f"패시브 · {meta['passiveName']}", value=meta["passiveSummary"], inline=False)
+
+    if rarity == "rare":
+        sk_lines = [f"• **{s['name']}** — {s['description']}" for s in meta.get("skills", [])]
+        if sk_lines:
+            embed.add_field(name="희귀 고유 스킬", value="\n".join(sk_lines)[:1024], inline=False)
+        hint = meta.get("unlockHint") or "모험가(0차) 상태에서 특수한 행동을 달성하면 각성합니다."
+        embed.add_field(
+            name="획득 방법",
+            value=(
+                f"• *{hint}*\n"
+                "• **모험가(0차)** 상태에서 특수한 행동으로 자동 각성\n"
+                "• **인원 수 제한 없음 · 추가 전직 없음** (일반 직업보다 강력한 능력치·스킬)"
+            ),
+            inline=False,
+        )
 
     adv = meta.get("advancements")
     if adv and adv.get("tier2"):
@@ -564,17 +596,29 @@ def build_classes_view(player: dict[str, Any], preview_class_id: str | None = No
                 default=(target_id == c["id"]),
             )
         )
+    for rc in RARE_CLASSES:
+        opts.append(
+            discord.SelectOption(
+                label=f"[희귀] {rc['name']} ({rc['role']})"[:100],
+                value=rc["id"],
+                description=f"패시브: {rc['passiveName']}"[:90],
+                default=(target_id == rc["id"]),
+            )
+        )
 
-    embed.set_footer(text=f"1차 전직 Lv.{ADVANCEMENT_LEVELS['tier1']} · 2차 전직 Lv.{ADVANCEMENT_LEVELS['tier2']}")
+    embed.set_footer(text=f"등급: 일반 · 희귀(모험가 특수 각성) · 히든 | 1차 전직 Lv.{ADVANCEMENT_LEVELS['tier1']} · 2차 Lv.{ADVANCEMENT_LEVELS['tier2']}")
     view = _new_view()
-    view.add_item(discord.ui.Select(custom_id=_cid(player["userId"], "preview_class"), placeholder="직업 둘러보기", options=opts, row=0))
+    view.add_item(discord.ui.Select(custom_id=_cid(player["userId"], "preview_class"), placeholder="직업 둘러보기 (일반 · 희귀)", options=opts[:25], row=0))
     return embed, view
 
 
 def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
     cls = get_class_meta(player["classId"])
-    embed = discord.Embed(color=COLORS["primary"], title=f"{get_display_class_name(player)} — 전직 (Lv.{player['level']})")
+    rarity = get_class_rarity(player["classId"])
+    rarity_badge = f"[{CLASS_RARITY_LABELS[rarity]}] " if rarity in ("rare", "hidden") else ""
+    embed = discord.Embed(color=cls.get("color", COLORS["primary"]), title=f"{rarity_badge}{get_display_class_name(player)} — 전직 (Lv.{player['level']})")
     view = _new_view()
+    next_row = 0
 
     if player["classId"] == STARTER_CLASS["id"]:
         req_t1 = ADVANCEMENT_LEVELS["tier1"]
@@ -583,7 +627,10 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
         t1_lines = [f"• **{c['name']}** — {c['role']}" for c in CLASSES]
         embed.add_field(
             name=f"1차 전직 (요구 Lv.{req_t1} · {'가능' if unlocked_t1 else '미달'})",
-            value="\n".join(t1_lines)[:1024],
+            value=(
+                "\n".join(t1_lines)[:900]
+                + "\n\n✨ *1차 전직을 선택하기 전 **모험가 상태**에서 특수한 행동을 달성하면 **희귀 직업**으로 자동 각성할 수 있습니다. (`/직업` 참고)*"
+            ),
             inline=False,
         )
         if player["level"] >= req_t2:
@@ -605,37 +652,33 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
                     label=f"1차: {c['name']}",
                     style=discord.ButtonStyle.success,
                     disabled=not unlocked_t1,
-                    row=0,
+                    row=next_row,
                 )
             )
-    elif player["classId"] == "mimic":
-        embed.add_field(
-            name=cls["name"],
-            value=f"{cls['description']}\n고정 스킬: **[흉내]**",
-            inline=False,
-        )
-    elif player["classId"] == "gambler":
-        embed.add_field(
-            name=f"{cls['name']} (패시브: {cls['passiveName']})",
-            value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*\n고유 스킬: **[코인 토스] · [골드 러시] · [ALL-IN]**",
-            inline=False,
-        )
-    elif player["classId"] in ("saint", "shaman", "poison_king", "predator"):
+        next_row += 1
+    elif is_hidden_class(player["classId"]):
         sk_names = " · ".join(f"[{s['name']}]" for s in cls["skills"])
         extra = ""
         if player["classId"] == "predator":
             p_stacks = max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0)))
             extra = f"\n현재 포식 스택: **{p_stacks}** (상한 없음 · 물공/최대 체력 **+{round(p_stacks * 0.1, 1):g}%**)"
+        passive_line = f"\n패시브: *{cls['passiveSummary']}*" if cls.get("passiveSummary") else ""
         embed.add_field(
-            name=f"{cls['name']} (패시브: {cls['passiveName']})",
-            value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*{extra}\n고유 스킬: **{sk_names}**",
+            name=f"[히든] {cls['name']}" + (f" (패시브: {cls['passiveName']})" if cls.get("passiveName") else ""),
+            value=f"{cls['description']}{passive_line}{extra}\n고유 스킬: **{sk_names}**",
+            inline=False,
+        )
+    elif is_rare_class(player["classId"]):
+        sk_names = " · ".join(f"[{s['name']}]" for s in cls["skills"])
+        embed.add_field(
+            name=f"[희귀] {cls['name']} (패시브: {cls['passiveName']})",
+            value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*\n고유 스킬: **{sk_names}**\n\n*추가 전직 없음 (희귀 직업)*",
             inline=False,
         )
     elif cls.get("advancements"):
         adv = cls["advancements"]
         t2_chosen = player.get("advancementTier2")
         t3_chosen = player.get("advancementTier3")
-        row = 0
 
         for tier_num, key, req_lv, chosen_id in (
             (2, "tier2", ADVANCEMENT_LEVELS["tier2"], t2_chosen),
@@ -660,17 +703,17 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
             )
 
             can_pick = unlocked and not chosen_id and tier_num == 2
-            if can_pick and nodes and row < 5:
+            if can_pick and nodes and next_row < 4:
                 for n in nodes[:5]:
                     view.add_item(
                         discord.ui.Button(
                             custom_id=_cid(player["userId"], "advance", f"{tier_num}_{n['id']}"),
                             label=f"{tier_num}차: {n['name']}"[:80],
                             style=discord.ButtonStyle.success,
-                            row=row,
+                            row=next_row,
                         )
                     )
-                row += 1
+                next_row += 1
 
     return embed, view
 
@@ -799,6 +842,7 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
             f"화상{a['burnTurns']}T" if a.get("burnTurns", 0) > 0 else None,
             f"빙결{a['freezeTurns']}T" if a.get("freezeTurns", 0) > 0 else None,
             f"마비{a['paralyzeTurns']}T" if a.get("paralyzeTurns", 0) > 0 else None,
+            f"뜯긴영혼{a['tornSoulTurns']}T" if a.get("tornSoulTurns", 0) > 0 else None,
             f"버프{a['buffTurns']}T" if a.get("buffTurns", 0) > 0 else None,
             "카운터" if a.get("reflectTurns", 0) > 0 else None,
             f"피감{a['dmgReducePct']}%" if a.get("dmgReduceTurns", 0) > 0 else None,
@@ -823,6 +867,7 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
             f"화상{e['burnTurns']}T" if e.get("burnTurns", 0) > 0 else None,
             f"빙결{e['freezeTurns']}T" if e.get("freezeTurns", 0) > 0 else None,
             f"마비{e['paralyzeTurns']}T" if e.get("paralyzeTurns", 0) > 0 else None,
+            f"뜯긴영혼{e['tornSoulTurns']}T" if e.get("tornSoulTurns", 0) > 0 else None,
             f"방깎-{e['defDownPct']}%" if e.get("defDownTurns", 0) > 0 else None,
             f"공깎-{e['atkDownPct']}%" if e.get("atkDownTurns", 0) > 0 else None,
             f"중독{e['poisonStacks']}스택" if e.get("poisonStacks", 0) > 0 else (f"중독{e['poisonTurns']}T" if e.get("poisonTurns", 0) > 0 else None),
@@ -877,17 +922,28 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
 
 def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View | None]:
     status = result["status"]
+    reason_map = {
+        "도박사": "히든이 아닌 직업으로 정확히 777 피해 달성",
+        "성자": "신성의 대리인 처치",
+        "주술사": "흑마법사 체력 5% 미만 보스 처치",
+        "독왕": "사냥꾼 중독 100회 달성",
+        "포식자": "광전사 몬스터 처치 50마리 달성",
+        "흉내쟁이": "Lv.30 무직 도달",
+        "망자": "모험가 전투 패배 100회 달성",
+    }
     if status == "fled":
         return discord.Embed(color=COLORS["neutral"], title="전투 이탈", description="안전한 곳으로 도망쳤습니다."), None
     if status == "defeat":
-        return (
-            discord.Embed(
-                color=COLORS["danger"],
-                title="전투 패배",
-                description="```\n" + "\n".join(result["logs"][-5:]) + "\n```\n마을로 귀환해 체력과 기력 일부가 회복되었습니다.",
-            ),
-            None,
+        embed = discord.Embed(
+            color=COLORS["danger"],
+            title="전투 패배",
+            description="```\n" + "\n".join(result["logs"][-5:]) + "\n```\n마을로 귀환해 체력과 기력 일부가 회복되었습니다.",
         )
+        if result.get("promotedTo"):
+            pname = result["promotedTo"]
+            reason = reason_map.get(pname, "특수 조건 달성")
+            embed.add_field(name="✨ 희귀 각성", value=f"{reason} — **[희귀] {pname}**(으)로 각성했습니다!", inline=False)
+        return embed, None
 
     r = result["rewards"]
     title = f"{get_dungeon_by_id(r['dungeonId'])['name']} 클리어!" if r.get("dungeonId") else "전투 승리!"
@@ -905,16 +961,10 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
     if r.get("materialDropNames"):
         embed.add_field(name="재료 드롭", value=", ".join(r["materialDropNames"]), inline=False)
     if r.get("promotedTo"):
-        reason_map = {
-            "도박사": "히든이 아닌 직업으로 정확히 777 피해 달성",
-            "성자": "신성의 대리인 처치",
-            "주술사": "흑마법사 체력 5% 미만 보스 처치",
-            "독왕": "사냥꾼 중독 100회 달성",
-            "포식자": "광전사 몬스터 처치 50마리 달성",
-            "흉내쟁이": "Lv.30 무직 도달",
-        }
-        reason = reason_map.get(r["promotedTo"], "특수 조건 달성")
-        embed.add_field(name="전직", value=f"{reason} — **{r['promotedTo']}**(으)로 전직했습니다!", inline=False)
+        pname = r["promotedTo"]
+        reason = reason_map.get(pname, "특수 조건 달성")
+        label = "✨ 희귀 각성" if pname == "망자" else "전직"
+        embed.add_field(name=label, value=f"{reason} — **{pname}**(으)로 {'각성' if label.startswith('✨') else '전직'}했습니다!", inline=False)
     if r.get("dungeonId") and r.get("participantCount", 1) >= 2:
         embed.add_field(
             name="파티 보상 지급",
@@ -996,10 +1046,14 @@ def build_leaderboard_view(all_players: list[dict[str, Any]]) -> tuple[discord.E
         ),
         reverse=True,
     )[:10]
-    desc = "\n".join(
-        f"`{i + 1:02d}.` **{p['name']}** — Lv.{p['level']} {get_display_class_name(p)} · 처치 {p['statsRecord']['monstersDefeated']} · 던전 {p['statsRecord']['dungeonsCleared']}"
-        for i, p in enumerate(ranked)
-    ) or "아직 등록된 모험가가 없습니다."
+    lines = []
+    for i, p in enumerate(ranked):
+        r = get_class_rarity(p["classId"])
+        badge = f"[{CLASS_RARITY_LABELS[r]}] " if r in ("rare", "hidden") else ""
+        lines.append(
+            f"`{i + 1:02d}.` **{p['name']}** — Lv.{p['level']} {badge}{get_display_class_name(p)} · 처치 {p['statsRecord']['monstersDefeated']} · 던전 {p['statsRecord']['dungeonsCleared']}"
+        )
+    desc = "\n".join(lines) or "아직 등록된 모험가가 없습니다."
     return discord.Embed(color=COLORS["primary"], title="서버 모험가 랭킹 (상위 10명)", description=desc), None
 
 
@@ -1007,8 +1061,16 @@ def build_help_embed() -> discord.Embed:
     embed = discord.Embed(color=COLORS["primary"], title="FANTASY — 명령어 안내")
     embed.add_field(name="계정 · 기본", value="`/시작` 모험가 생성 (슬롯 1~2)\n`/슬롯` 슬롯 전환·삭제\n`/상태` · `/휴식` · `/출석`", inline=True)
     embed.add_field(name="성장 · 장비 · 제작", value="`/스탯` 분배·초기화 (Lv×500G)\n`/장비` 5부위 장착·재료·판매\n`/상점` · `/제작` · `/강화` · `/각인`", inline=True)
-    embed.add_field(name="직업 · 전투 · 유저", value="`/직업` · `/스킬` · `/전직`\n`/사냥` (일반·보스) · `/던전` (4인)\n`/대결` (PvP) · `/거래` (차이 10 미만) · `/랭킹`", inline=False)
-    embed.set_footer(text=f"계정당 2슬롯 · 최대 Lv.{MAX_LEVEL} (현재 상한 Lv.{CURRENT_LEVEL_CAP}) · 각인 Lv.{ENGRAVING_LEVEL_STEP}마다 해금")
+    embed.add_field(
+        name="직업 · 전투 · 유저",
+        value=(
+            "`/직업` (일반 · 희귀 도감) · `/스킬` · `/전직` (모험가 특수 행동으로 희귀 각성)\n"
+            "`/사냥` (일반·보스) · `/던전` (4인)\n"
+            "`/대결` (PvP) · `/거래` (차이 10 미만) · `/랭킹`"
+        ),
+        inline=False,
+    )
+    embed.set_footer(text=f"계정당 2슬롯 · 직업 등급: 일반 / 희귀 / 히든 · 최대 Lv.{MAX_LEVEL} (현재 상한 Lv.{CURRENT_LEVEL_CAP}) · 각인 Lv.{ENGRAVING_LEVEL_STEP}마다 해금")
     return embed
 
 
@@ -1237,6 +1299,7 @@ def _unit_tags_str(u: dict[str, Any]) -> str:
         f"화상{u['burnTurns']}T" if u.get("burnTurns", 0) > 0 else None,
         f"빙결{u['freezeTurns']}T" if u.get("freezeTurns", 0) > 0 else None,
         f"마비{u['paralyzeTurns']}T" if u.get("paralyzeTurns", 0) > 0 else None,
+        f"뜯긴영혼{u['tornSoulTurns']}T" if u.get("tornSoulTurns", 0) > 0 else None,
         f"중독{u['poisonStacks']}스택" if u.get("poisonStacks", 0) > 0 else (f"중독{u['poisonTurns']}T" if u.get("poisonTurns", 0) > 0 else None),
         f"방깎-{u['defDownPct']}%" if u.get("defDownTurns", 0) > 0 else None,
         f"공깎-{u['atkDownPct']}%" if u.get("atkDownTurns", 0) > 0 else None,

@@ -37,6 +37,7 @@ from .combat import (
 )
 from .formulas import (
     attempt_enhance_slot,
+    can_equip_item,
     compute_derived_stats,
     craft_recipe,
     create_new_player,
@@ -50,6 +51,7 @@ from .game_data import (
     DAILY_COOLDOWN_MS,
     DUNGEONS,
     EQUIP_SLOTS,
+    HIDDEN_CLASS_IDS,
     MAX_CHARACTER_SLOTS,
     MONSTERS,
     START_STAT_POINTS,
@@ -61,6 +63,8 @@ from .game_data import (
     get_consumable_by_id,
     get_engraving_by_id,
     get_equipment_by_id,
+    is_hidden_class,
+    is_rare_class,
 )
 from .storage import (
     delete_player_in_slot,
@@ -541,6 +545,9 @@ class FantasyRpgBot(discord.Client):
             return
 
         if action == "slot_switch":
+            if not param.isdigit():
+                await interaction.response.send_message("올바르지 않은 슬롯입니다.", ephemeral=True)
+                return
             active = get_active_combat(owner_id)
             if active and active["mode"] == "dungeon" and len(active.get("participantIds") or []) > 1:
                 await interaction.response.send_message("파티 던전 진행 중에는 캐릭터 슬롯을 전환할 수 없습니다.", ephemeral=True)
@@ -551,6 +558,7 @@ class FantasyRpgBot(discord.Client):
                 await interaction.response.send_message("비어 있는 슬롯입니다.", ephemeral=True)
                 return
             embed, view = build_slot_view(owner_id, get_account(owner_id))
+            embed.set_footer(text=f"슬롯 {int(param) + 1}({switched['name']}) 캐릭터로 전환했습니다.")
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
@@ -603,7 +611,13 @@ class FantasyRpgBot(discord.Client):
             return
 
         if action == "stat_btn":
+            if "_" not in param:
+                await interaction.response.send_message("올바르지 않은 요청입니다.", ephemeral=True)
+                return
             key, amt_str = param.split("_", 1)
+            if not amt_str.isdigit():
+                await interaction.response.send_message("올바르지 않은 수치입니다.", ephemeral=True)
+                return
             err = allocate_stat(player, key, int(amt_str))
             if err:
                 await interaction.response.send_message(err, ephemeral=True)
@@ -647,17 +661,7 @@ class FantasyRpgBot(discord.Client):
             if player["level"] < item["levelReq"]:
                 await interaction.response.send_message(f"요구 레벨(Lv.{item['levelReq']})이 부족합니다.", ephemeral=True)
                 return
-            allowed = item.get("allowedClasses")
-            compat_map = {
-                "mimic": ("adventurer",),
-                "gambler": ("adventurer", "warrior", "archer", "mage", "priest"),
-                "saint": ("adventurer", "priest"),
-                "shaman": ("adventurer", "mage"),
-                "poison_king": ("adventurer", "archer"),
-                "predator": ("adventurer", "warrior"),
-            }
-            compat = compat_map.get(player["classId"], ())
-            if allowed and player["classId"] not in allowed and not any(c in allowed for c in compat):
+            if not can_equip_item(player, item):
                 await interaction.response.send_message("현재 직업은 착용할 수 없는 장비입니다.", ephemeral=True)
                 return
             player["inventory"].remove(iid)
@@ -670,6 +674,7 @@ class FantasyRpgBot(discord.Client):
             player["stm"] = min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"]))))
             set_player(player)
             embed, view = build_equip_view(player)
+            embed.set_footer(text=f"{item['name']} 장착 완료!")
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
@@ -679,23 +684,28 @@ class FantasyRpgBot(discord.Client):
             if not item or iid not in player["inventory"]:
                 await interaction.response.send_message("판매할 장비를 찾을 수 없습니다.", ephemeral=True)
                 return
+            gain = round(item["price"] * 0.5)
             player["inventory"].remove(iid)
-            player["gold"] += round(item["price"] * 0.5)
+            player["gold"] += gain
             set_player(player)
             embed, view = build_equip_view(player)
+            embed.set_footer(text=f"{item['name']} 판매 완료! (+{gain:,} G)")
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
         if action == "unequip_all":
+            removed = 0
             for s in EQUIP_SLOTS:
                 if player["equipped"].get(s):
                     player["inventory"].append(player["equipped"][s])
                     player["equipped"][s] = None
+                    removed += 1
             d = compute_derived_stats(player)
             player["hp"] = min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"]))))
             player["stm"] = min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"]))))
             set_player(player)
             embed, view = build_equip_view(player)
+            embed.set_footer(text=f"장비 {removed}개를 해제했습니다." if removed > 0 else "해제할 착용 장비가 없습니다.")
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
@@ -712,12 +722,18 @@ class FantasyRpgBot(discord.Client):
                 return
             d = compute_derived_stats(player)
             player["consumables"][param] -= 1
+            parts = []
             if pot.get("restoreHp"):
+                before = player["hp"]
                 player["hp"] = min(d["maxHp"], player["hp"] + pot["restoreHp"])
+                parts.append(f"HP +{player['hp'] - before}")
             if pot.get("restoreStm"):
+                before = player["stm"]
                 player["stm"] = min(d["maxStm"], player["stm"] + pot["restoreStm"])
+                parts.append(f"기력 +{player['stm'] - before}")
             set_player(player)
             embed, view = build_equip_view(player)
+            embed.set_footer(text=f"{pot['name']} 사용 완료!" + (f" ({' · '.join(parts)})" if parts else ""))
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
@@ -738,6 +754,7 @@ class FantasyRpgBot(discord.Client):
             player["inventory"].append(item["id"])
             set_player(player)
             embed, view = build_shop_view(player, item["slot"])
+            embed.set_footer(text=f"{item['name']} 구매 완료! (-{item['price']:,} G)")
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
@@ -761,6 +778,7 @@ class FantasyRpgBot(discord.Client):
                 next_tab = "ammo" if item.get("kind") == "ammo" else "consumable"
             set_player(player)
             embed, view = build_shop_view(player, next_tab)
+            embed.set_footer(text=f"{item['name']} x{qty} 구매 완료! (-{item['price']:,} G)")
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
@@ -780,8 +798,10 @@ class FantasyRpgBot(discord.Client):
             if player["classId"] != STARTER_CLASS["id"]:
                 if player["classId"] == "mimic":
                     await interaction.response.send_message("Lv.30 도달로 [흉내쟁이]가 되어 일반 전직을 진행할 수 없습니다.", ephemeral=True)
-                elif player["classId"] in ("gambler", "saint", "shaman", "poison_king", "predator"):
+                elif is_hidden_class(player["classId"]):
                     await interaction.response.send_message("히든 직업 상태에서는 일반 전직을 진행할 수 없습니다.", ephemeral=True)
+                elif is_rare_class(player["classId"]):
+                    await interaction.response.send_message("이미 희귀 직업으로 각성했습니다.", ephemeral=True)
                 else:
                     await interaction.response.send_message("이미 1차 전직을 완료했습니다.", ephemeral=True)
                 return
@@ -793,7 +813,7 @@ class FantasyRpgBot(discord.Client):
                 await interaction.response.send_message("올바르지 않은 1차 직업 선택입니다.", ephemeral=True)
                 return
             meta = get_class_meta(param)
-            player["classId"] = param
+            player["classId"] = meta["id"]
             player["baseStats"] = dict(meta["baseStats"])
             # 1차 전직 시 시작 3스탯 + 레벨업 스탯 포인트를 전부 초기화해 자유 재분배 가능
             player["statPoints"] = (player["level"] - 1) * STAT_POINTS_PER_LEVEL + START_STAT_POINTS
@@ -816,6 +836,7 @@ class FantasyRpgBot(discord.Client):
             player["stm"] = d["maxStm"]
             set_player(player)
             embed, view = build_advancement_view(player)
+            embed.set_footer(text=f"1차 전직 완료: {meta['name']} (스탯 포인트가 전액 초기화되었습니다.)")
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
@@ -824,6 +845,12 @@ class FantasyRpgBot(discord.Client):
             tier_num = int(tier_str)
             if player["classId"] == STARTER_CLASS["id"]:
                 await interaction.response.send_message("먼저 1차 전직(전사/궁수/마법사/사제)을 완료하면 바로 2차 전직을 선택할 수 있습니다.", ephemeral=True)
+                return
+            if is_rare_class(player["classId"]):
+                await interaction.response.send_message("희귀 직업은 추가 전직을 진행할 수 없습니다.", ephemeral=True)
+                return
+            if is_hidden_class(player["classId"]):
+                await interaction.response.send_message("히든 직업은 추가 전직을 진행할 수 없습니다.", ephemeral=True)
                 return
             if tier_num < 2:
                 await interaction.response.send_message("1차 전직은 전용 버튼을 사용해 주세요.", ephemeral=True)
@@ -1087,7 +1114,7 @@ class FantasyRpgBot(discord.Client):
                 embed, view = build_shop_view(p, "weapon")
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
-        @self.tree.command(name="직업", description="직업 및 진화 트리 둘러보기 / 선택")
+        @self.tree.command(name="직업", description="일반 · 희귀 직업 도감 둘러보기")
         async def cmd_classes(interaction: discord.Interaction) -> None:
             p = await self._require_player(interaction)
             if p:
@@ -1101,7 +1128,7 @@ class FantasyRpgBot(discord.Client):
                 embed, view = build_skills_view(p)
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
-        @self.tree.command(name="전직", description="1차(Lv.5) · 2차(Lv.20) 전직")
+        @self.tree.command(name="전직", description="1차(Lv.5) · 2차(Lv.20) · 희귀/히든 안내")
         async def cmd_advance(interaction: discord.Interaction) -> None:
             p = await self._require_player(interaction)
             if p:

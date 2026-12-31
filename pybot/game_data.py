@@ -32,6 +32,37 @@ ADVANCEMENT_LEVELS = {
     "tier3": 40,
 }
 
+CLASS_RARITY_LABELS: dict[str, str] = {
+    "normal": "일반",
+    "rare": "희귀",
+    "hidden": "히든",
+}
+
+HIDDEN_CLASS_IDS: set[str] = {
+    "mimic",
+    "gambler",
+    "saint",
+    "shaman",
+    "poison_king",
+    "predator",
+}
+
+RARE_UNLOCK_REQ = {
+    "undead_deaths": 100,
+}
+
+CLASS_EQUIP_COMPAT: dict[str, tuple[str, ...]] = {
+    # 희귀 직업
+    "undead": ("adventurer", "warrior", "mage"),
+    # 히든 직업
+    "mimic": ("adventurer",),
+    "gambler": ("adventurer", "warrior", "archer", "mage", "priest"),
+    "saint": ("adventurer", "priest"),
+    "shaman": ("adventurer", "mage"),
+    "poison_king": ("adventurer", "archer"),
+    "predator": ("adventurer", "warrior"),
+}
+
 COLORS = {
     "primary": 0x5865F2,
     "success": 0x23A559,
@@ -1535,6 +1566,70 @@ SHAMAN_CLASS: dict[str, Any] = {
         },
     ],
 }
+
+# ── 희귀 직업 (Rare Classes): 모험가(0차) 특수 행동으로 해금 ──────────────────
+# 인원 수 제한 없음 · 히든 직업처럼 추가 전직 없음 · 일반 직업보다 강력한 스탯/패시브/스킬
+RARE_CLASSES: list[dict[str, Any]] = [
+    {
+        "id": "undead",
+        "name": "망자",
+        "role": "희귀 · 불사·흡혈",
+        "classRarity": "rare",
+        "tier": 2,
+        "requiredLevel": 1,
+        "primaryStats": ["physAtk", "vit", "magAtk"],
+        "description": "모험가의 몸으로 거듭된 죽음을 견뎌내고 되살아난 망자. 불사의 집념으로 쓰러지지 않으며 적의 생명력을 앗아 전장을 지배합니다.",
+        "unlockHint": "모험가의 몸으로 죽음을 거듭 맞이하고도 다시 일어서면...",
+        "passiveName": "집념",
+        "passiveSummary": "최대 체력 +15%, 물리·마법 공격력 +12%, 모든 공격 12% 흡혈, 전투당 1회 치명적 피해 시 체력 1로 생존.",
+        "color": 0x6B7280,
+        "baseStats": {"physAtk": 16, "magAtk": 14, "vit": 16, "def": 13, "agi": 10, "stm": 14},
+        "starterEquipmentIds": {"weapon": "w_rust_sword", "armor": "a_leather_mail"},
+        "skills": [
+            {
+                "id": "sk_ud_bite",
+                "name": "영혼 포식",
+                "description": "400% 물리 피해를 입히고 상대에게 '뜯긴 영혼'을 2턴 부여한다. (뜯긴 영혼: 방어력 50% 감소 · 선공 불가)",
+                "stmCost": 18,
+                "cooldown": 2,
+                "kind": "attack",
+                "damageType": "physical",
+                "targetType": "enemy",
+                "multiplier": 4.0,
+                "tornSoulTurns": 2,
+                "hits": 1,
+                "scalingStat": "physAtk",
+                "unlockLevel": 1,
+            },
+            {
+                "id": "sk_ud_grave",
+                "name": "망령의 저주",
+                "description": "자신의 체력을 20% 소모해 상대에게 화상·빙결·마비·맹독을 2턴간 모두 부여한다.",
+                "stmCost": 16,
+                "cooldown": 3,
+                "kind": "undead_curse",
+                "targetType": "enemy",
+                "hpCostPct": 20,
+                "unlockLevel": 1,
+            },
+            {
+                "id": "sk_ud_blades",
+                "name": "칼날비",
+                "description": "상대에게 100타 연속 공격을 가한다. (타당 1% 물리 피해)",
+                "stmCost": 20,
+                "cooldown": 1,
+                "kind": "attack",
+                "damageType": "physical",
+                "targetType": "enemy",
+                "multiplier": 0.01,
+                "hits": 100,
+                "scalingStat": "physAtk",
+                "unlockLevel": 1,
+            },
+        ],
+    },
+]
+RARE_CLASS_IDS: set[str] = {c["id"] for c in RARE_CLASSES}
 
 # 1차 전직 직업 (Lv.5): 전사 / 궁수 / 마법사 / 사제 (각 3스킬)
 CLASSES: list[dict[str, Any]] = [
@@ -3168,6 +3263,7 @@ _CLASS_BY_ID: dict[str, dict[str, Any]] = {
     PREDATOR_CLASS["id"]: PREDATOR_CLASS,
     SAINT_CLASS["id"]: SAINT_CLASS,
     SHAMAN_CLASS["id"]: SHAMAN_CLASS,
+    **{c["id"]: c for c in RARE_CLASSES},
     **{c["id"]: c for c in CLASSES},
 }
 _ADV_NODE_BY_KEY: dict[tuple[str, str, str], dict[str, Any]] = {
@@ -3214,6 +3310,22 @@ def get_class_meta(class_id: str | None) -> dict[str, Any]:
     if not class_id:
         return STARTER_CLASS
     return _CLASS_BY_ID.get(class_id, STARTER_CLASS)
+
+
+def is_hidden_class(class_id: str | None) -> bool:
+    return bool(class_id and class_id in HIDDEN_CLASS_IDS)
+
+
+def is_rare_class(class_id: str | None) -> bool:
+    return bool(class_id and class_id in RARE_CLASS_IDS)
+
+
+def get_class_rarity(class_id: str | None) -> str:
+    if is_hidden_class(class_id):
+        return "hidden"
+    if is_rare_class(class_id):
+        return "rare"
+    return "normal"
 
 
 def find_advancement_node(class_id: str, tier_key: str, node_id: str | None) -> dict[str, Any] | None:
