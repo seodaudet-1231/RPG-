@@ -22,6 +22,7 @@ from .game_data import (
     get_consumable_by_id,
     get_dungeon_by_id,
     get_equipment_by_id,
+    get_material_by_id,
     get_monster_by_id,
 )
 from .storage import get_player, set_player
@@ -100,6 +101,9 @@ def create_solo_combat(player: dict[str, Any], monster_id: str) -> dict[str, Any
     monster = get_monster_by_id(monster_id)
     if not monster:
         return None
+    prev = get_active_combat(player["userId"])
+    if prev and prev.get("mode") == "solo":
+        _unregister_session(prev)
     hero = player_to_combatant(player)
     enemy = monster_to_combatant(monster["id"], 0)
     order = resolve_turn_order([hero], [enemy])
@@ -399,7 +403,7 @@ def _promote_hidden(actor: dict[str, Any], new_class_id: str, reason_text: str, 
     elif new_class_id == "poison_king":
         actor["seepingPoison"] = True
     elif new_class_id == "predator":
-        actor["predatorStacks"] = min(500, max(0, int(actor.get("predatorStacks", 0))))
+        actor["predatorStacks"] = max(0, int(actor.get("predatorStacks", 0)))
 
     tp = get_player(actor["userId"])
     if tp:
@@ -422,13 +426,13 @@ def _add_predator_stack(actor: dict[str, Any], amount: int, logs: list[str], *, 
     if not tp or tp.get("classId") != "predator":
         return 0
     rec = tp.setdefault("statsRecord", {})
-    prev = min(500, max(0, int(rec.get("predatorStacks", 0))))
-    nxt = min(500, prev + amount)
+    prev = max(0, int(rec.get("predatorStacks", 0)))
+    nxt = prev + amount
     rec["predatorStacks"] = nxt
     set_player(tp)
     actor["predatorStacks"] = nxt
     if nxt > prev:
-        logs.append(f"{actor['name']} [{source}] 포식 스택 +{nxt - prev} (현재 {nxt}/500 · 물공/체력 +{nxt * 0.3:g}%)")
+        logs.append(f"{actor['name']} [{source}] 포식 스택 +{nxt - prev} (현재 {nxt} · 물공/체력 +{round(nxt * 0.1, 1):g}%)")
     return nxt - prev
 
 
@@ -893,6 +897,7 @@ def _execute_skill(
             logs.append(f"{actor['name']} [오행진] -> {target['name']} 회피!")
             return
         mit = apply_damage_with_mitigation(target, res["damage"])
+        target["lastDamagedById"] = actor["id"]
         crit_txt = " 치명타!" if res["isCrit"] else ""
         st_name = ""
         if target["hp"] > 0:
@@ -975,6 +980,7 @@ def _execute_skill(
         )
         hit_dmg = max(1, round(res["damage"] * ammo_mult)) if ammo_mult > 1.0 else res["damage"]
         mit = apply_damage_with_mitigation(target, hit_dmg)
+        target["lastDamagedById"] = actor["id"]
         crit_txt = " 치명타!" if res["isCrit"] else ""
         logs.append(f"{actor['name']} [만개독화 · {stacks}스택 폭발({stacks * 100}%)] -> {target['name']} {mit['hpLost']}{crit_txt}")
         _hit_reactions(actor, target, mit)
@@ -987,8 +993,8 @@ def _execute_skill(
 
     # 포식자 2스킬: 포식의 피 (최대 체력 15% 회복 + 2턴 피해 +(20 + 스택//25)%)
     if kind == "predator_feast":
-        p_stacks = min(500, max(0, int(actor.get("predatorStacks", 0))))
-        dmg_buff = min(40, 20 + p_stacks // 25)
+        p_stacks = max(0, int(actor.get("predatorStacks", 0)))
+        dmg_buff = 20 + p_stacks // 25
         turns = int(skill.get("buffTurns", 2))
         heal = _calc_heal(actor, actor["maxHp"] * (float(skill.get("healMaxHpPct", 15)) / 100.0))
         actor["hp"] = min(actor["maxHp"], actor["hp"] + heal)
@@ -1003,8 +1009,8 @@ def _execute_skill(
         target = next((e for e in living_enemies if e["id"] == preferred_target_id), None) or (living_enemies[0] if living_enemies else None)
         if not target:
             return
-        p_stacks = min(500, max(0, int(actor.get("predatorStacks", 0))))
-        mult = min(7.0, 2.0 + p_stacks * 0.01)
+        p_stacks = max(0, int(actor.get("predatorStacks", 0)))
+        mult = 2.0 + p_stacks * 0.01
         pre_kill_hp = actor["hp"]
         res = resolve_damage(
             raw_power=actor["physPower"],
@@ -1140,10 +1146,13 @@ def _execute_skill(
                 final_dmg, g_tag = _apply_gambler_mods(actor, res["damage"])
                 actor["nextAtkModPct"] = next_mod
                 mit = apply_damage_with_mitigation(target, final_dmg)
+                target["lastDamagedById"] = actor["id"]
                 crit_txt = " 치명타!" if res["isCrit"] else ""
                 logs.append(
                     f"{actor['name']} [코인 토스 · {side}]{g_tag} -> {target['name']} {mit['hpLost']}{crit_txt} (다음 공격 {next_mod:+d}%)"
                 )
+                if mit.get("triggeredUndying"):
+                    logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
                 _hit_reactions(actor, target, mit)
                 _on_hit_engravings(actor, target, mit["hpLost"])
             return
@@ -1191,8 +1200,11 @@ def _execute_skill(
             else:
                 final_dmg, g_tag = _apply_gambler_mods(actor, res["damage"])
                 mit = apply_damage_with_mitigation(target, final_dmg)
+                target["lastDamagedById"] = actor["id"]
                 crit_txt = " 치명타!" if res["isCrit"] else ""
                 logs.append(f"{actor['name']} [골드 러시]{g_tag} ({cost_txt}) -> {target['name']} {mit['hpLost']}{crit_txt}")
+                if mit.get("triggeredUndying"):
+                    logs.append(f"{target['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
                 _hit_reactions(actor, target, mit)
                 _on_hit_engravings(actor, target, mit["hpLost"])
             return
@@ -1219,6 +1231,7 @@ def _execute_skill(
         else:
             final_dmg, g_tag = _apply_gambler_mods(actor, res["damage"])
             mit = apply_damage_with_mitigation(target, final_dmg)
+            target["lastDamagedById"] = actor["id"]
             crit_txt = " 치명타!" if res["isCrit"] else ""
             logs.append(f"{actor['name']} [ALL-IN]{g_tag} -> {target['name']} {mit['hpLost']}{crit_txt}")
             if mit.get("triggeredUndying"):
@@ -1424,14 +1437,20 @@ def _execute_human_action(
                 if not c_res["dodged"]:
                     c_mit = apply_damage_with_mitigation(actor, c_res["damage"])
                     logs.append(f"{target['name']} [패링 반격] -> {actor['name']} {c_mit['hpLost']}!")
+                    if c_mit.get("triggeredUndying"):
+                        logs.append(f"{actor['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
             elif target.get("reflectTurns", 0) > 0 and target.get("reflectPct", 0) > 0 and mit["hpLost"] > 0 and actor["hp"] > 0:
                 reflected = max(1, round(mit["hpLost"] * (target["reflectPct"] / 100.0)))
                 r_mit = apply_damage_with_mitigation(actor, reflected)
                 logs.append(f"{target['name']} [카운터] -> {actor['name']} {r_mit['hpLost']} 반사!")
+                if r_mit.get("triggeredUndying"):
+                    logs.append(f"{actor['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
             elif target.get("guardTurns", 0) > 0 and target.get("guardReflectPct", 0) > 0 and mit["hpLost"] > 0 and actor["hp"] > 0:
                 reflected = max(1, round(mit["hpLost"] * (target["guardReflectPct"] / 100.0)))
                 r_mit = apply_damage_with_mitigation(actor, reflected)
                 logs.append(f"{target['name']} [반격 각인] -> {actor['name']} {r_mit['hpLost']} 반사!")
+                if r_mit.get("triggeredUndying"):
+                    logs.append(f"{actor['name']} [불굴 각인] 치명적인 피해를 버텨 체력 1로 생존!")
             if mit["hpLost"] > 0:
                 if actor.get("lifestealBonusPct", 0.0) > 0:
                     drain = max(1, round(mit["hpLost"] * (actor["lifestealBonusPct"] / 100.0)))
@@ -1565,21 +1584,30 @@ def _execute_enemy(enemy: dict[str, Any], allies: list[dict[str, Any]], logs: li
         if skill and skill.get("stunChance") and target["hp"] > 0:
             _try_apply_stun(target, skill["stunChance"], 1, logs)
 
-        # 패링 반격 / 카운터 / 반격 각인
+        # 패링 반격 / 카운터 / 반격 각인 (+ 반사 막타 시 히든 전직 판정)
         if target.get("parryTurns", 0) > 0 and target.get("reflectPct", 0) > 0 and enemy["hp"] > 0:
             counter_raw = max(1, round(target["physPower"] * (target["reflectPct"] / 100.0)))
             c_res = resolve_damage(raw_power=counter_raw, target_def=enemy["def"], crit_chance=target["critChance"], crit_damage=target["critDamage"])
             if not c_res["dodged"]:
-                apply_damage_with_mitigation(enemy, c_res["damage"])
-                logs.append(f"{target['name']} [패링 반격] -> {enemy['name']} {c_res['damage']}!")
+                c_mit = apply_damage_with_mitigation(enemy, c_res["damage"])
+                enemy["lastDamagedById"] = target["id"]
+                logs.append(f"{target['name']} [패링 반격] -> {enemy['name']} {c_mit['hpLost']}!")
+                if enemy["hp"] <= 0:
+                    _check_hidden_unlocks_on_kill(target, enemy, None, logs, is_pvp=False)
         elif target.get("reflectTurns", 0) > 0 and target.get("reflectPct", 0) > 0 and mit["hpLost"] > 0 and enemy["hp"] > 0:
             reflected = max(1, round(mit["hpLost"] * (target["reflectPct"] / 100.0)))
-            apply_damage_with_mitigation(enemy, reflected)
-            logs.append(f"{target['name']} [카운터] -> {enemy['name']} {reflected} 반사!")
+            r_mit = apply_damage_with_mitigation(enemy, reflected)
+            enemy["lastDamagedById"] = target["id"]
+            logs.append(f"{target['name']} [카운터] -> {enemy['name']} {r_mit['hpLost']} 반사!")
+            if enemy["hp"] <= 0:
+                _check_hidden_unlocks_on_kill(target, enemy, None, logs, is_pvp=False)
         elif target.get("guardTurns", 0) > 0 and target.get("guardReflectPct", 0) > 0 and mit["hpLost"] > 0 and enemy["hp"] > 0:
             reflected = max(1, round(mit["hpLost"] * (target["guardReflectPct"] / 100.0)))
-            apply_damage_with_mitigation(enemy, reflected)
-            logs.append(f"{target['name']} [반격 각인] -> {enemy['name']} {reflected} 반사!")
+            r_mit = apply_damage_with_mitigation(enemy, reflected)
+            enemy["lastDamagedById"] = target["id"]
+            logs.append(f"{target['name']} [반격 각인] -> {enemy['name']} {r_mit['hpLost']} 반사!")
+            if enemy["hp"] <= 0:
+                _check_hidden_unlocks_on_kill(target, enemy, None, logs, is_pvp=False)
 
     if skill and skill.get("aoe"):
         for t in alive:
@@ -1695,6 +1723,16 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
         total_exp = 0
         total_gold = 0
         drop_ids: list[str] = []
+        mat_drops: dict[str, int] = {}
+
+        def _roll_mat_drops(monster_def: dict[str, Any]) -> None:
+            for md in monster_def.get("materialDrops") or []:
+                if random.random() < float(md.get("chance", 0.0)):
+                    qty = random.randint(int(md.get("min", 1)), int(md.get("max", 1)))
+                    if qty > 0:
+                        mid = md["materialId"]
+                        mat_drops[mid] = mat_drops.get(mid, 0) + qty
+
         if session["mode"] == "dungeon":
             dungeon = get_dungeon_by_id(session["dungeonId"])
             assert dungeon is not None
@@ -1708,10 +1746,16 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
                     for dr in m["drops"]:
                         if random.random() < dr["chance"]:
                             drop_ids.append(dr["itemId"])
+                    _roll_mat_drops(m)
             total_exp = round(total_exp * 0.5) + dungeon["clearExpBonus"]
             total_gold = round(total_gold * 0.5) + dungeon["clearGoldBonus"]
             if dungeon["rewardItemIds"] and random.random() < 0.35:
                 drop_ids.append(random.choice(dungeon["rewardItemIds"]))
+            # 던전 클리어 확정 강화석 보너스
+            if int(dungeon.get("minLevel", 1)) >= 16:
+                mat_drops["mat_high_enhance_stone"] = mat_drops.get("mat_high_enhance_stone", 0) + 1
+            else:
+                mat_drops["mat_enhance_stone"] = mat_drops.get("mat_enhance_stone", 0) + 1
         else:
             for e in enemies:
                 m = get_monster_by_id(e["monsterId"])
@@ -1722,6 +1766,7 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
                 for dr in m["drops"]:
                     if random.random() < dr["chance"]:
                         drop_ids.append(dr["itemId"])
+                _roll_mat_drops(m)
 
         reward_targets = session.get("participantIds") or [session["ownerId"]]
         owner_levels_gained = 0
@@ -1735,35 +1780,39 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
             tp["gold"] += total_gold
             tp["hp"] = max(1, combatant["hp"] if combatant else tp["hp"])
             tp["stm"] = combatant["stm"] if combatant else tp["stm"]
-            tp["inventory"].extend(drop_ids)
+            tp.setdefault("inventory", []).extend(drop_ids)
+            tp_mats = tp.setdefault("materials", {})
+            for mid, qty in mat_drops.items():
+                tp_mats[mid] = int(tp_mats.get(mid, 0)) + qty
             kill_cnt = (
                 sum(len(w) for w in (get_dungeon_by_id(session["dungeonId"]) or {}).get("stages", []))
                 if session["mode"] == "dungeon"
                 else len(enemies)
             )
-            tp["statsRecord"]["monstersDefeated"] += kill_cnt
+            rec = tp.setdefault("statsRecord", {})
+            rec["monstersDefeated"] = int(rec.get("monstersDefeated", 0)) + kill_cnt
             if session["mode"] == "dungeon":
-                tp["statsRecord"]["dungeonsCleared"] += 1
+                rec["dungeonsCleared"] = int(rec.get("dungeonsCleared", 0)) + 1
 
             if session["mode"] == "solo" and any(e["monsterId"] == "orc_chieftain" for e in enemies):
-                tp["statsRecord"]["orcChieftainSolos"] += 1
+                rec["orcChieftainSolos"] = int(rec.get("orcChieftainSolos", 0)) + 1
 
-            # 광전사 누적 처치 50마리 달성 시 히든 [포식자] 해금 / 포식자는 영구 포식 스택 +1/마리
+            # 광전사 누적 처치 50마리 달성 시 히든 [포식자] 해금 / 포식자는 영구 포식 스택 +1/마리 (상한 없음)
             if tp["classId"] == "warrior" and tp.get("advancementTier2") == "war_t2_berserker":
-                b_kills = int(tp["statsRecord"].get("berserkerKills", 0)) + kill_cnt
-                tp["statsRecord"]["berserkerKills"] = b_kills
+                b_kills = int(rec.get("berserkerKills", 0)) + kill_cnt
+                rec["berserkerKills"] = b_kills
                 set_player(tp)
                 if b_kills >= 50 and combatant and not combatant.get("promotedTo"):
                     _promote_hidden(combatant, "predator", "광전사 몬스터 처치 50마리 달성", logs)
                     tp = get_player(uid) or tp
             elif tp["classId"] == "predator":
-                prev_st = min(500, max(0, int(tp["statsRecord"].get("predatorStacks", 0))))
-                nxt_st = min(500, prev_st + kill_cnt)
-                tp["statsRecord"]["predatorStacks"] = nxt_st
+                prev_st = max(0, int(rec.get("predatorStacks", 0)))
+                nxt_st = prev_st + kill_cnt
+                rec["predatorStacks"] = nxt_st
                 if combatant:
                     combatant["predatorStacks"] = nxt_st
                 if nxt_st > prev_st:
-                    logs.append(f"{tp['name']} [끝없는 포식] 포식 스택 +{nxt_st - prev_st} (현재 {nxt_st}/500 · 물공/체력 +{nxt_st * 0.3:g}%)")
+                    logs.append(f"{tp['name']} [끝없는 포식] 포식 스택 +{nxt_st - prev_st} (현재 {nxt_st} · 물공/체력 +{round(nxt_st * 0.1, 1):g}%)")
 
             # 고행자 파티 승리 시 신성의 대리인 처치 보상으로도 성자 해금
             if (
@@ -1788,6 +1837,10 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
                 elif prev_class != tp["classId"] and tp["classId"] == "mimic":
                     promoted_to = "흉내쟁이"
 
+        mat_drop_names = [
+            f"{get_material_by_id(mid)['name'] if get_material_by_id(mid) else mid} x{qty}"
+            for mid, qty in mat_drops.items()
+        ]
         _unregister_session(session)
         return {
             "status": "victory",
@@ -1796,6 +1849,7 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
                 "exp": total_exp,
                 "gold": total_gold,
                 "dropNames": [get_equipment_by_id(i)["name"] if get_equipment_by_id(i) else i for i in drop_ids],
+                "materialDropNames": mat_drop_names,
                 "levelsGained": owner_levels_gained,
                 "promotedTo": promoted_to,
                 "monsterId": enemies[0].get("monsterId") if enemies else None,

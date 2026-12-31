@@ -9,9 +9,13 @@ from typing import Any
 from .game_data import (
     CURRENT_LEVEL_CAP,
     DEFENSE_CURVE_CONSTANT,
+    ENHANCE_LEVEL_PCT_PER_STEP,
+    ENHANCE_SLOT_FLAT_BONUS,
+    ENHANCE_TABLE,
     ENGRAVING_LEVEL_STEP,
     EQUIP_SLOTS,
     MAX_ENGRAVING_SLOTS,
+    MAX_ENHANCE_LEVEL,
     MIMIC_CLASS,
     PARTY_BOT_NAMES,
     POISON_KING_CLASS,
@@ -25,7 +29,9 @@ from .game_data import (
     get_engraving_by_id,
     get_equipment_by_id,
     get_equipment_set_by_id,
+    get_material_by_id,
     get_monster_by_id,
+    get_recipe_by_id,
 )
 
 
@@ -240,21 +246,36 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
     bonus_cd = 0.0
 
     equipped = player.get("equipped") or {}
+    enh_levels = player.get("enhanceLevels") or {}
     for slot in EQUIP_SLOTS:
         item = get_equipment_by_id(equipped.get(slot))
         if not item:
             continue
         b = item.get("bonuses") or {}
-        total["physAtk"] += b.get("physAtk", 0)
-        total["magAtk"] += b.get("magAtk", 0)
-        flat_phys += b.get("flatPhysPower", 0)
-        flat_mag += b.get("flatMagPower", 0)
-        total["vit"] += b.get("vit", 0)
-        total["def"] += b.get("def", 0)
-        total["agi"] += b.get("agi", 0)
-        total["stm"] += b.get("stm", 0)
-        flat_hp += b.get("flatHp", 0)
-        flat_stm += b.get("flatStm", 0)
+        enh_lv = max(0, min(MAX_ENHANCE_LEVEL, int(enh_levels.get(slot, 0))))
+        scale = 1.0 + (enh_lv * ENHANCE_LEVEL_PCT_PER_STEP) / 100.0
+        total["physAtk"] += round(b.get("physAtk", 0) * scale)
+        total["magAtk"] += round(b.get("magAtk", 0) * scale)
+        flat_phys += round(b.get("flatPhysPower", 0) * scale)
+        flat_mag += round(b.get("flatMagPower", 0) * scale)
+        total["vit"] += round(b.get("vit", 0) * scale)
+        total["def"] += round(b.get("def", 0) * scale)
+        total["agi"] += round(b.get("agi", 0) * scale)
+        total["stm"] += round(b.get("stm", 0) * scale)
+        flat_hp += round(b.get("flatHp", 0) * scale)
+        flat_stm += round(b.get("flatStm", 0) * scale)
+        if enh_lv > 0:
+            fb = ENHANCE_SLOT_FLAT_BONUS.get(slot) or {}
+            total["physAtk"] += fb.get("physAtk", 0) * enh_lv
+            total["magAtk"] += fb.get("magAtk", 0) * enh_lv
+            total["vit"] += fb.get("vit", 0) * enh_lv
+            total["def"] += fb.get("def", 0) * enh_lv
+            total["agi"] += fb.get("agi", 0) * enh_lv
+            total["stm"] += fb.get("stm", 0) * enh_lv
+            flat_hp += fb.get("flatHp", 0) * enh_lv
+            flat_stm += fb.get("flatStm", 0) * enh_lv
+            flat_phys += fb.get("flatPhysPower", 0) * enh_lv
+            flat_mag += fb.get("flatMagPower", 0) * enh_lv
 
     active_sets = get_active_set_bonuses(player)
     for st in active_sets:
@@ -292,10 +313,10 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
         hp_pct -= 20.0
         mag_pct += 25.0
     elif player.get("classId") == "predator":
-        p_stacks = min(500, max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0))))
+        p_stacks = max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0)))
         if p_stacks > 0:
-            hp_pct += p_stacks * 0.3
-            phys_pct += p_stacks * 0.3
+            hp_pct += p_stacks * 0.1
+            phys_pct += p_stacks * 0.1
 
     # 대마도사 / 고행자 등 유리몸·약체 전직 페널티 안전 하한선
     eff_def = max(0, round(total["def"] * (1.0 + def_pct / 100.0)))
@@ -347,6 +368,8 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
             "pot_stm_small": 2,
             "pot_hp_mid": 0,
         },
+        "materials": {},
+        "enhanceLevels": {s: 0 for s in EQUIP_SLOTS},
         "engravings": [],
         "advancementTier1": None,
         "advancementTier2": None,
@@ -460,7 +483,7 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
         "lowHpDmgPct": float(eng["lowHpDmgPct"]),
         "combatTurn": 1,
         "seepingPoison": cid == "poison_king",
-        "predatorStacks": min(500, max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0)))),
+        "predatorStacks": max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0))),
     }
     unit.update(_base_combatant_status())
     if unit["startShieldPct"] > 0:
@@ -756,3 +779,117 @@ def format_equip_bonuses(item: dict[str, Any] | None) -> str:
         if val:
             parts.append(f"{label} {val:+d}")
     return " · ".join(parts) or "-"
+
+
+def get_slot_enhance_level(player: dict[str, Any], slot: str) -> int:
+    return max(0, min(MAX_ENHANCE_LEVEL, int((player.get("enhanceLevels") or {}).get(slot, 0))))
+
+
+def get_enhance_flat_label(slot: str, level: int) -> str:
+    if level <= 0:
+        return "-"
+    fb = ENHANCE_SLOT_FLAT_BONUS.get(slot) or {}
+    scaled = {k: v * level for k, v in fb.items()}
+    return format_bonus_dict(scaled)
+
+
+def format_material_cost(cost: dict[str, int]) -> str:
+    parts = []
+    for mid, qty in cost.items():
+        m = get_material_by_id(mid)
+        parts.append(f"{m['name'] if m else mid} {qty}개")
+    return " · ".join(parts) or "-"
+
+
+def can_afford_materials(player: dict[str, Any], cost: dict[str, int]) -> bool:
+    mats = player.get("materials") or {}
+    return all(int(mats.get(mid, 0)) >= int(qty) for mid, qty in cost.items())
+
+
+def craft_recipe(player: dict[str, Any], recipe_id: str) -> tuple[bool, str]:
+    recipe = get_recipe_by_id(recipe_id)
+    if not recipe:
+        return False, "존재하지 않는 제작식입니다."
+    gold_cost = int(recipe.get("goldCost", 0))
+    if int(player.get("gold", 0)) < gold_cost:
+        return False, f"골드가 부족합니다. (필요: {gold_cost:,} G / 보유: {int(player.get('gold', 0)):,} G)"
+    mat_cost = recipe.get("materials") or {}
+    mats = player.setdefault("materials", {})
+    missing = []
+    for mid, qty in mat_cost.items():
+        have = int(mats.get(mid, 0))
+        if have < qty:
+            m = get_material_by_id(mid)
+            missing.append(f"{m['name'] if m else mid} {qty - have}개 부족")
+    if missing:
+        return False, "재료가 부족합니다: " + ", ".join(missing)
+
+    player["gold"] = int(player["gold"]) - gold_cost
+    for mid, qty in mat_cost.items():
+        mats[mid] = max(0, int(mats.get(mid, 0)) - qty)
+        if mats[mid] == 0:
+            mats.pop(mid, None)
+
+    if recipe.get("outputKind") == "material":
+        oid = recipe["outputId"]
+        oqty = int(recipe.get("outputQty", 1))
+        mats[oid] = int(mats.get(oid, 0)) + oqty
+        m = get_material_by_id(oid)
+        return True, f"**{m['name'] if m else oid} x{oqty}** 제작 완료!"
+
+    item = get_equipment_by_id(recipe["outputId"])
+    if not item:
+        return False, "제작 결과 장비를 찾을 수 없습니다."
+    player.setdefault("inventory", []).append(item["id"])
+    return True, f"**{item['name']}** ({item['rarity']}) 제작 완료! 가방에 지급되었습니다."
+
+
+def attempt_enhance_slot(player: dict[str, Any], slot: str) -> tuple[bool, str, str]:
+    """(시도 성공 여부(실행됐는지), 결과 코드(success/keep/down/error), 메시지)."""
+    if slot not in EQUIP_SLOTS:
+        return False, "error", "올바르지 않은 장비 부위입니다."
+    if not (player.get("equipped") or {}).get(slot):
+        return False, "error", "해당 부위에 착용 중인 장비가 없습니다."
+    enh = player.setdefault("enhanceLevels", {s: 0 for s in EQUIP_SLOTS})
+    cur = max(0, min(MAX_ENHANCE_LEVEL, int(enh.get(slot, 0))))
+    if cur >= MAX_ENHANCE_LEVEL:
+        return False, "error", f"이미 최대 강화(+{MAX_ENHANCE_LEVEL})입니다."
+    cfg = ENHANCE_TABLE.get(cur + 1)
+    if not cfg:
+        return False, "error", "강화 정보를 찾을 수 없습니다."
+    gold_cost = int(cfg["goldCost"])
+    if int(player.get("gold", 0)) < gold_cost:
+        return False, "error", f"골드가 부족합니다. (필요: {gold_cost:,} G / 보유: {int(player.get('gold', 0)):,} G)"
+    mats = player.setdefault("materials", {})
+    mat_cost = cfg.get("materials") or {}
+    missing = []
+    for mid, qty in mat_cost.items():
+        have = int(mats.get(mid, 0))
+        if have < qty:
+            m = get_material_by_id(mid)
+            missing.append(f"{m['name'] if m else mid} {qty - have}개 부족")
+    if missing:
+        return False, "error", "재료가 부족합니다: " + ", ".join(missing)
+
+    player["gold"] = int(player["gold"]) - gold_cost
+    for mid, qty in mat_cost.items():
+        mats[mid] = max(0, int(mats.get(mid, 0)) - qty)
+        if mats[mid] == 0:
+            mats.pop(mid, None)
+
+    rolled = random.random() * 100.0
+    if rolled < float(cfg["successPct"]):
+        enh[slot] = cur + 1
+        d = compute_derived_stats(player)
+        player["hp"] = min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"]))))
+        player["stm"] = min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"]))))
+        return True, "success", f"강화 성공! **+{cur} → +{cur + 1}**"
+
+    if cfg.get("downgradeOnFail") and cur > 0:
+        enh[slot] = cur - 1
+        d = compute_derived_stats(player)
+        player["hp"] = min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"]))))
+        player["stm"] = min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"]))))
+        return True, "down", f"강화 실패... **+{cur} → +{cur - 1}** (1단계 하락)"
+
+    return True, "keep", f"강화 실패... **+{cur}** 유지"

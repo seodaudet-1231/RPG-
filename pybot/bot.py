@@ -36,7 +36,9 @@ from .combat import (
     submit_pvp_action,
 )
 from .formulas import (
+    attempt_enhance_slot,
     compute_derived_stats,
+    craft_recipe,
     create_new_player,
     ensure_hidden_promotions,
     get_engraving_slot_count,
@@ -86,8 +88,10 @@ from .ui import (
     build_advancement_view,
     build_classes_view,
     build_combat_view,
+    build_craft_view,
     build_dungeon_lobby_view,
     build_dungeon_picker_view,
+    build_enhance_view,
     build_engraving_confirm_view,
     build_engravings_view,
     build_equip_view,
@@ -661,6 +665,9 @@ class FantasyRpgBot(discord.Client):
             if prev:
                 player["inventory"].append(prev)
             player["equipped"][item["slot"]] = iid
+            d = compute_derived_stats(player)
+            player["hp"] = min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"]))))
+            player["stm"] = min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"]))))
             set_player(player)
             embed, view = build_equip_view(player)
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
@@ -684,6 +691,9 @@ class FantasyRpgBot(discord.Client):
                 if player["equipped"].get(s):
                     player["inventory"].append(player["equipped"][s])
                     player["equipped"][s] = None
+            d = compute_derived_stats(player)
+            player["hp"] = min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"]))))
+            player["stm"] = min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"]))))
             set_player(player)
             embed, view = build_equip_view(player)
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
@@ -696,6 +706,9 @@ class FantasyRpgBot(discord.Client):
                 return
             if pot.get("kind") == "ammo":
                 await interaction.response.send_message("화살·총탄은 궁수/독왕 전투 공격 시 자동으로 사용됩니다.", ephemeral=True)
+                return
+            if pot.get("kind") == "material":
+                await interaction.response.send_message("강화석은 `/강화` 명령어에서 사용하세요.", ephemeral=True)
                 return
             d = compute_derived_stats(player)
             player["consumables"][param] -= 1
@@ -738,9 +751,15 @@ class FantasyRpgBot(discord.Client):
                 return
             player["gold"] -= item["price"]
             qty = int(item.get("packQty", 1))
-            player["consumables"][item["id"]] = player["consumables"].get(item["id"], 0) + qty
+            if item.get("kind") == "material":
+                mid = item.get("materialId") or item["id"]
+                mats = player.setdefault("materials", {})
+                mats[mid] = int(mats.get(mid, 0)) + qty
+                next_tab = "material"
+            else:
+                player["consumables"][item["id"]] = player["consumables"].get(item["id"], 0) + qty
+                next_tab = "ammo" if item.get("kind") == "ammo" else "consumable"
             set_player(player)
-            next_tab = "ammo" if item.get("kind") == "ammo" else "consumable"
             embed, view = build_shop_view(player, next_tab)
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
@@ -912,6 +931,25 @@ class FantasyRpgBot(discord.Client):
             player["stm"] = min(d["maxStm"], player["stm"])
             set_player(player)
             embed, view = build_engravings_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "craft_item" and values:
+            ok, msg = craft_recipe(player, values[0])
+            if ok:
+                set_player(player)
+            embed, view = build_craft_view(player, feedback=msg)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "enhance_slot":
+            if get_active_combat(owner_id):
+                await interaction.response.send_message("전투 중에는 장비를 강화할 수 없습니다.", ephemeral=True)
+                return
+            executed, kind, msg = attempt_enhance_slot(player, param)
+            if executed:
+                set_player(player)
+            embed, view = build_enhance_view(player, feedback=msg, result_kind=kind)
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
@@ -1152,6 +1190,20 @@ class FantasyRpgBot(discord.Client):
             p = await self._require_player(interaction)
             if p:
                 embed, view = build_engravings_view(p)
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="제작", description="일반 재료와 보스 재료로 장비·상급 강화석 제작")
+        async def cmd_craft(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if p:
+                embed, view = build_craft_view(p)
+                await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="강화", description="착용 부위 장비 강화 (장비 교체 시 수치 유지 · 최대 +15)")
+        async def cmd_enhance(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if p:
+                embed, view = build_enhance_view(p)
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
         @self.tree.command(name="대결", description="다른 유저와 1:1 턴제 PvP 결투")

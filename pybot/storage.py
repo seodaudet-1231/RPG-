@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .game_data import MAX_CHARACTER_SLOTS, MIMIC_CLASS, POISON_KING_CLASS, PREDATOR_CLASS, STARTER_CLASS, get_class_meta
+from .game_data import EQUIP_SLOTS, MAX_CHARACTER_SLOTS, MIMIC_CLASS, POISON_KING_CLASS, PREDATOR_CLASS, STARTER_CLASS, get_class_meta
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PLAYERS_FILE = DATA_DIR / "players.json"
@@ -35,13 +35,51 @@ def _promote_raw(raw: dict[str, Any], new_meta: dict[str, Any]) -> None:
 def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None, bool]:
     if not raw:
         return None, False
+    changed = False
+    if not isinstance(raw.get("materials"), dict):
+        raw["materials"] = {}
+        changed = True
+    if not isinstance(raw.get("enhanceLevels"), dict):
+        raw["enhanceLevels"] = {s: 0 for s in EQUIP_SLOTS}
+        changed = True
+    else:
+        for s in EQUIP_SLOTS:
+            if s not in raw["enhanceLevels"]:
+                raw["enhanceLevels"][s] = 0
+                changed = True
+    if not isinstance(raw.get("equipped"), dict):
+        raw["equipped"] = {s: None for s in EQUIP_SLOTS}
+        changed = True
+    else:
+        for s in EQUIP_SLOTS:
+            if s not in raw["equipped"]:
+                raw["equipped"][s] = None
+                changed = True
+    rec = raw.get("statsRecord")
+    if not isinstance(rec, dict):
+        rec = {}
+        raw["statsRecord"] = rec
+        changed = True
+    for key in (
+        "monstersDefeated",
+        "dungeonsCleared",
+        "orcChieftainSolos",
+        "pvpWins",
+        "pvpLosses",
+        "hunterPoisonCount",
+        "berserkerKills",
+        "predatorStacks",
+    ):
+        if key not in rec:
+            rec[key] = 0
+            changed = True
+
     if raw.get("classId") == STARTER_CLASS["id"] and int(raw.get("level", 1)) >= 30:
         raw["classId"] = MIMIC_CLASS["id"]
         raw["advancementTier1"] = None
         raw["advancementTier2"] = None
         raw["advancementTier3"] = None
         return raw, True
-    rec = raw.get("statsRecord") or {}
     if (
         raw.get("classId") == "archer"
         and raw.get("advancementTier2") == "arc_t2_hunter"
@@ -56,7 +94,7 @@ def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None
     ):
         _promote_raw(raw, PREDATOR_CLASS)
         return raw, True
-    return raw, False
+    return raw, changed
 
 
 def _normalize_account(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:

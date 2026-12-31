@@ -965,6 +965,95 @@ EQUIPMENT: list[dict[str, Any]] = [
         "bonuses": {"physAtk": 14, "magAtk": 14, "vit": 14, "def": 34, "agi": 12, "stm": 10},
         "description": "허공을 디디는 듯한 대리인의 성화 장화. 보스 전리품으로만 획득 가능.",
     },
+    # ── 제작 전용 보스 장비 (상점 미판매 · 보스 재료 제작) ──
+    {
+        "id": "w_chieftain_cleaver",
+        "name": "족장의 혈도끼",
+        "slot": "weapon",
+        "rarity": "영웅",
+        "levelReq": 15,
+        "bossOnly": True,
+        "craftOnly": True,
+        "allowedClasses": ["adventurer", "warrior"],
+        "price": 2400,
+        "bonuses": {"physAtk": 19, "vit": 7, "flatPhysPower": 20},
+        "description": "족장의 심장을 벼려 만든 붉은 양날 도끼. 제작 전용.",
+    },
+    {
+        "id": "h_golem_visage",
+        "name": "고대 골렘의 철면",
+        "slot": "helmet",
+        "rarity": "영웅",
+        "levelReq": 20,
+        "bossOnly": True,
+        "craftOnly": True,
+        "price": 3200,
+        "bonuses": {"vit": 14, "def": 42, "stm": 6},
+        "description": "고대 골렘의 핵으로 주조한 난공불락의 투구. 제작 전용.",
+    },
+    {
+        "id": "o_warlord_greaves",
+        "name": "대전사의 강철 각반",
+        "slot": "greaves",
+        "rarity": "전설",
+        "levelReq": 25,
+        "bossOnly": True,
+        "craftOnly": True,
+        "price": 5400,
+        "bonuses": {"vit": 13, "def": 48, "physAtk": 9, "agi": 5},
+        "description": "대전사의 뿔을 덧댄 파괴적인 중갑 각반. 제작 전용.",
+    },
+    {
+        "id": "a_celestial_robe",
+        "name": "천공의 성의",
+        "slot": "armor",
+        "rarity": "전설",
+        "levelReq": 30,
+        "bossOnly": True,
+        "craftOnly": True,
+        "price": 8600,
+        "bonuses": {"vit": 16, "def": 46, "magAtk": 18, "stm": 14, "agi": 8},
+        "description": "신성의 깃털을 엮어 만든 성스러운 전투의. 제작 전용.",
+    },
+    {
+        "id": "w_abyss_reaper",
+        "name": "심연의 대검",
+        "slot": "weapon",
+        "rarity": "신화",
+        "levelReq": 30,
+        "bossOnly": True,
+        "craftOnly": True,
+        "allowedClasses": ["adventurer", "warrior"],
+        "price": 12000,
+        "bonuses": {"physAtk": 38, "vit": 12, "agi": 14, "flatPhysPower": 44},
+        "description": "심연의 결정을 품은 최강급 대검. 제작 전용.",
+    },
+    {
+        "id": "w_abyss_bow",
+        "name": "심연의 흑궁",
+        "slot": "weapon",
+        "rarity": "신화",
+        "levelReq": 30,
+        "bossOnly": True,
+        "craftOnly": True,
+        "allowedClasses": ["adventurer", "archer"],
+        "price": 12000,
+        "bonuses": {"physAtk": 35, "agi": 26, "stm": 10, "flatPhysPower": 42},
+        "description": "심연의 결정을 시위에 꿴 칠흑의 장궁. 제작 전용.",
+    },
+    {
+        "id": "w_abyss_grimoire",
+        "name": "심연의 마도서",
+        "slot": "weapon",
+        "rarity": "신화",
+        "levelReq": 30,
+        "bossOnly": True,
+        "craftOnly": True,
+        "allowedClasses": ["adventurer", "mage", "priest"],
+        "price": 12000,
+        "bonuses": {"magAtk": 40, "stm": 18, "agi": 10, "flatMagPower": 46},
+        "description": "심연의 결정으로 봉인된 금단의 마도서. 제작 전용.",
+    },
 ]
 
 CONSUMABLES: list[dict[str, Any]] = [
@@ -1054,6 +1143,25 @@ CONSUMABLES: list[dict[str, Any]] = [
         "dmgBonusPct": 12,
         "paralyzeProcChance": 0.20,
         "description": "10발 묶음 · 피해 +12% + 20% 마비 2턴(30% 공격 불가).",
+    },
+    # ── 상점 구매 가능 강화 재료 ──
+    {
+        "id": "mat_enhance_stone",
+        "name": "강화석",
+        "kind": "material",
+        "materialId": "mat_enhance_stone",
+        "packQty": 1,
+        "price": 180,
+        "description": "장비 강화(+1~+10)에 사용되는 마력 광석.",
+    },
+    {
+        "id": "mat_high_enhance_stone",
+        "name": "상급 강화석",
+        "kind": "material",
+        "materialId": "mat_high_enhance_stone",
+        "packQty": 1,
+        "price": 650,
+        "description": "고강화(+6~+15)에 사용되는 고순도 강화석.",
     },
 ]
 
@@ -1254,7 +1362,7 @@ PREDATOR_CLASS: dict[str, Any] = {
     "primaryStats": ["physAtk", "vit"],
     "description": "초반엔 광전사보다 약하지만, 적을 포식할 때마다 영구적으로 강해지는 끝없는 굶주림의 화신.",
     "passiveName": "끝없는 포식",
-    "passiveSummary": "몬스터 처치 시 영구 포식 스택 +1 (최대 500 · 스택당 물리 공격력/최대 체력 +0.3%).",
+    "passiveSummary": "몬스터 처치 시 영구 포식 스택 +1 (상한 없음 · 스택당 물리 공격력/최대 체력 +0.1%).",
     "color": 0x991B1B,
     "baseStats": {"physAtk": 10, "magAtk": 4, "vit": 10, "def": 6, "agi": 8, "stm": 10},
     "starterEquipmentIds": {"weapon": "w_rust_sword", "armor": "a_leather_mail"},
@@ -1277,7 +1385,7 @@ PREDATOR_CLASS: dict[str, Any] = {
         {
             "id": "sk_pred_feast",
             "name": "포식의 피",
-            "description": "최대 체력의 15% 회복 + 2턴간 피해 +(20 + 스택÷25)% (최대 +40%).",
+            "description": "최대 체력의 15% 회복 + 2턴간 피해 +(20 + 스택÷25)% (상한 없음).",
             "stmCost": 18,
             "cooldown": 3,
             "kind": "predator_feast",
@@ -1289,7 +1397,7 @@ PREDATOR_CLASS: dict[str, Any] = {
         {
             "id": "sk_pred_devour",
             "name": "포식 폭주",
-            "description": "(200 + 포식 스택 × 1)% 물리 피해 (최대 700%) + 처치 시 영구 포식 스택 +1 추가 획득.",
+            "description": "(200 + 포식 스택 × 1)% 물리 피해 (상한 없음) + 처치 시 영구 포식 스택 +1 추가 획득.",
             "stmCost": 24,
             "cooldown": 3,
             "kind": "predator_devour",
@@ -2410,6 +2518,10 @@ MONSTERS: list[dict[str, Any]] = [
         "expReward": 28,
         "goldReward": 18,
         "drops": [{"itemId": "r_slime_charm", "chance": 0.25}],
+        "materialDrops": [
+            {"materialId": "mat_slime_gel", "chance": 0.70, "min": 1, "max": 2},
+            {"materialId": "mat_enhance_stone", "chance": 0.22, "min": 1, "max": 1},
+        ],
         "skills": [{"name": "몸통 박치기", "damageType": "physical", "multiplier": 1.15, "chance": 0.25}],
     },
     {
@@ -2426,6 +2538,10 @@ MONSTERS: list[dict[str, Any]] = [
         "expReward": 58,
         "goldReward": 38,
         "drops": [{"itemId": "w_goblin_cleaver", "chance": 0.22}],
+        "materialDrops": [
+            {"materialId": "mat_goblin_tooth", "chance": 0.70, "min": 1, "max": 2},
+            {"materialId": "mat_enhance_stone", "chance": 0.26, "min": 1, "max": 1},
+        ],
         "skills": [{"name": "난폭한 베기", "damageType": "physical", "multiplier": 1.3, "chance": 0.3}],
     },
     {
@@ -2442,6 +2558,11 @@ MONSTERS: list[dict[str, Any]] = [
         "expReward": 84,
         "goldReward": 54,
         "drops": [{"itemId": "r_bat_earring", "chance": 0.28}],
+        "materialDrops": [
+            {"materialId": "mat_bat_wing", "chance": 0.72, "min": 1, "max": 2},
+            {"materialId": "mat_magic_shard", "chance": 0.30, "min": 1, "max": 1},
+            {"materialId": "mat_enhance_stone", "chance": 0.28, "min": 1, "max": 1},
+        ],
         "skills": [{"name": "초음파 파동", "damageType": "magical", "multiplier": 0.85, "chance": 0.35, "aoe": True}],
     },
     {
@@ -2460,6 +2581,10 @@ MONSTERS: list[dict[str, Any]] = [
         "drops": [
             {"itemId": "w_wolf_longbow", "chance": 0.18},
             {"itemId": "a_wolf_cloak", "chance": 0.18},
+        ],
+        "materialDrops": [
+            {"materialId": "mat_wolf_pelt", "chance": 0.72, "min": 1, "max": 2},
+            {"materialId": "mat_enhance_stone", "chance": 0.32, "min": 1, "max": 1},
         ],
         "skills": [{"name": "물어뜯기", "damageType": "physical", "multiplier": 1.4, "chance": 0.35}],
     },
@@ -2480,6 +2605,10 @@ MONSTERS: list[dict[str, Any]] = [
             {"itemId": "o_kobold_buckler", "chance": 0.22},
             {"itemId": "w_cobalt_wand", "chance": 0.18},
         ],
+        "materialDrops": [
+            {"materialId": "mat_iron_ore", "chance": 0.78, "min": 1, "max": 2},
+            {"materialId": "mat_enhance_stone", "chance": 0.36, "min": 1, "max": 2},
+        ],
         "skills": [{"name": "곡괭이 강타", "damageType": "physical", "multiplier": 1.35, "chance": 0.3}],
     },
     {
@@ -2496,6 +2625,10 @@ MONSTERS: list[dict[str, Any]] = [
         "expReward": 245,
         "goldReward": 165,
         "drops": [{"itemId": "a_orc_ironplate", "chance": 0.2}],
+        "materialDrops": [
+            {"materialId": "mat_iron_ore", "chance": 0.80, "min": 1, "max": 3},
+            {"materialId": "mat_enhance_stone", "chance": 0.42, "min": 1, "max": 2},
+        ],
         "skills": [{"name": "도끼 내려찍기", "damageType": "physical", "multiplier": 1.45, "chance": 0.35}],
     },
     {
@@ -2516,6 +2649,12 @@ MONSTERS: list[dict[str, Any]] = [
             {"itemId": "w_orc_waraxe", "chance": 0.28},
             {"itemId": "w_chief_scepter", "chance": 0.28},
             {"itemId": "r_chief_tusk", "chance": 0.35},
+        ],
+        "materialDrops": [
+            {"materialId": "boss_orc_heart", "chance": 0.80, "min": 1, "max": 1},
+            {"materialId": "mat_iron_ore", "chance": 0.70, "min": 2, "max": 3},
+            {"materialId": "mat_enhance_stone", "chance": 0.85, "min": 1, "max": 3},
+            {"materialId": "mat_high_enhance_stone", "chance": 0.35, "min": 1, "max": 1},
         ],
         "skills": [
             {"name": "족장의 분쇄", "damageType": "physical", "multiplier": 1.55, "chance": 0.35},
@@ -2541,6 +2680,12 @@ MONSTERS: list[dict[str, Any]] = [
             {"itemId": "r_golem_core", "chance": 0.35},
             {"itemId": "w_master_blade", "chance": 0.15},
             {"itemId": "w_iron_revolver", "chance": 0.15},
+        ],
+        "materialDrops": [
+            {"materialId": "boss_golem_core", "chance": 0.80, "min": 1, "max": 1},
+            {"materialId": "mat_iron_ore", "chance": 0.75, "min": 2, "max": 4},
+            {"materialId": "mat_magic_shard", "chance": 0.65, "min": 1, "max": 3},
+            {"materialId": "mat_high_enhance_stone", "chance": 0.55, "min": 1, "max": 2},
         ],
         "skills": [
             {"name": "석조 강타", "damageType": "physical", "multiplier": 1.55, "chance": 0.35},
@@ -2572,6 +2717,11 @@ MONSTERS: list[dict[str, Any]] = [
             {"itemId": "w_orc_warlord_gs", "chance": 0.22},
             {"itemId": "a_orc_warlord_mail", "chance": 0.24},
         ],
+        "materialDrops": [
+            {"materialId": "boss_warlord_horn", "chance": 0.80, "min": 1, "max": 1},
+            {"materialId": "mat_iron_ore", "chance": 0.80, "min": 2, "max": 4},
+            {"materialId": "mat_high_enhance_stone", "chance": 0.70, "min": 1, "max": 2},
+        ],
         "skills": [
             {"name": "대전사의 단두참", "damageType": "physical", "multiplier": 1.65, "chance": 0.35},
             {"name": "진격의 포효", "damageType": "magical", "multiplier": 1.0, "chance": 0.25, "aoe": True},
@@ -2597,6 +2747,11 @@ MONSTERS: list[dict[str, Any]] = [
             {"itemId": "h_wyvern_crest", "chance": 0.20},
             {"itemId": "r_wyvern_eye", "chance": 0.22},
         ],
+        "materialDrops": [
+            {"materialId": "boss_divine_feather", "chance": 0.85, "min": 1, "max": 2},
+            {"materialId": "mat_magic_shard", "chance": 0.85, "min": 2, "max": 4},
+            {"materialId": "mat_high_enhance_stone", "chance": 0.90, "min": 2, "max": 3},
+        ],
         "skills": [
             {"name": "심판의 천뢰", "damageType": "magical", "multiplier": 1.55, "chance": 0.35, "aoe": True},
             {"name": "신벌의 창", "damageType": "physical", "multiplier": 1.75, "chance": 0.3, "stunChance": 0.2},
@@ -2616,6 +2771,11 @@ MONSTERS: list[dict[str, Any]] = [
         "expReward": 340,
         "goldReward": 220,
         "drops": [{"itemId": "a_orc_ironplate", "chance": 0.14}],
+        "materialDrops": [
+            {"materialId": "mat_iron_ore", "chance": 0.80, "min": 1, "max": 3},
+            {"materialId": "mat_enhance_stone", "chance": 0.45, "min": 1, "max": 2},
+            {"materialId": "mat_high_enhance_stone", "chance": 0.20, "min": 1, "max": 1},
+        ],
         "skills": [{"name": "철벽 강타", "damageType": "physical", "multiplier": 1.4, "chance": 0.3}],
     },
     {
@@ -2632,6 +2792,11 @@ MONSTERS: list[dict[str, Any]] = [
         "expReward": 520,
         "goldReward": 340,
         "drops": [{"itemId": "w_steel_greatsword", "chance": 0.12}],
+        "materialDrops": [
+            {"materialId": "mat_magic_shard", "chance": 0.55, "min": 1, "max": 2},
+            {"materialId": "mat_iron_ore", "chance": 0.65, "min": 1, "max": 2},
+            {"materialId": "mat_high_enhance_stone", "chance": 0.28, "min": 1, "max": 1},
+        ],
         "skills": [{"name": "피의 도끼질", "damageType": "physical", "multiplier": 1.45, "chance": 0.35}],
     },
     {
@@ -2648,6 +2813,10 @@ MONSTERS: list[dict[str, Any]] = [
         "expReward": 960,
         "goldReward": 620,
         "drops": [{"itemId": "w_dawn_staff", "chance": 0.10}],
+        "materialDrops": [
+            {"materialId": "mat_magic_shard", "chance": 0.78, "min": 2, "max": 3},
+            {"materialId": "mat_high_enhance_stone", "chance": 0.40, "min": 1, "max": 2},
+        ],
         "skills": [
             {"name": "빛의 창격", "damageType": "physical", "multiplier": 1.5, "chance": 0.3},
             {"name": "신성 파동", "damageType": "magical", "multiplier": 0.9, "chance": 0.25, "aoe": True},
@@ -2667,6 +2836,10 @@ MONSTERS: list[dict[str, Any]] = [
         "expReward": 1450,
         "goldReward": 920,
         "drops": [{"itemId": "a_iw_plate", "chance": 0.08}],
+        "materialDrops": [
+            {"materialId": "mat_magic_shard", "chance": 0.85, "min": 2, "max": 4},
+            {"materialId": "mat_high_enhance_stone", "chance": 0.50, "min": 1, "max": 2},
+        ],
         "skills": [
             {"name": "칠흑의 일격", "damageType": "physical", "multiplier": 1.55, "chance": 0.35},
             {"name": "암흑 파동", "damageType": "magical", "multiplier": 0.95, "chance": 0.25, "aoe": True},
@@ -2692,6 +2865,11 @@ MONSTERS: list[dict[str, Any]] = [
             {"itemId": "w_dawn_staff", "chance": 0.14},
             {"itemId": "a_iw_plate", "chance": 0.14},
             {"itemId": "a_as_robe", "chance": 0.14},
+        ],
+        "materialDrops": [
+            {"materialId": "boss_abyss_crystal", "chance": 0.90, "min": 1, "max": 2},
+            {"materialId": "mat_magic_shard", "chance": 0.90, "min": 3, "max": 5},
+            {"materialId": "mat_high_enhance_stone", "chance": 0.95, "min": 2, "max": 4},
         ],
         "skills": [
             {"name": "심연의 단죄", "damageType": "magical", "multiplier": 1.6, "chance": 0.35, "aoe": True},
@@ -2796,10 +2974,190 @@ PARTY_BOT_NAMES: dict[str, str] = {
 }
 
 
+MATERIALS: list[dict[str, Any]] = [
+    {"id": "mat_slime_gel", "name": "슬라임 점액", "rarity": "일반", "isBoss": False, "description": "슬라임에서 얻는 탄력 있는 점액."},
+    {"id": "mat_goblin_tooth", "name": "고블린 이빨", "rarity": "일반", "isBoss": False, "description": "거칠고 날카로운 고블린의 송곳니."},
+    {"id": "mat_bat_wing", "name": "박쥐 날개", "rarity": "일반", "isBoss": False, "description": "가볍고 질긴 어둠 박쥐의 날개 막."},
+    {"id": "mat_wolf_pelt", "name": "늑대 가죽", "rarity": "일반", "isBoss": False, "description": "두껍고 질긴 늑대의 모피 가죽."},
+    {"id": "mat_iron_ore", "name": "철광석", "rarity": "고급", "isBoss": False, "description": "무기와 방어구 단조에 쓰이는 단단한 광석."},
+    {"id": "mat_magic_shard", "name": "마력 파편", "rarity": "희귀", "isBoss": False, "description": "은은한 마력이 깃든 결정 파편."},
+    {"id": "mat_enhance_stone", "name": "강화석", "rarity": "고급", "isBoss": False, "description": "장비 강화(+1~+10)에 쓰이는 마력석."},
+    {"id": "mat_high_enhance_stone", "name": "상급 강화석", "rarity": "영웅", "isBoss": False, "description": "고강화(+6~+15)에 쓰이는 고순도 마력석."},
+    # ── 보스 재료 ──
+    {"id": "boss_orc_heart", "name": "족장의 심장", "rarity": "영웅", "isBoss": True, "description": "오크 족장의 투지가 깃든 보스 재료."},
+    {"id": "boss_golem_core", "name": "고대 골렘의 핵", "rarity": "영웅", "isBoss": True, "description": "잊혀진 골렘의 동력원. 보스 재료."},
+    {"id": "boss_warlord_horn", "name": "대전사의 뿔", "rarity": "전설", "isBoss": True, "description": "오크 대전사의 위엄을 담은 보스 재료."},
+    {"id": "boss_divine_feather", "name": "신성의 깃털", "rarity": "전설", "isBoss": True, "description": "신성의 대리인에게서 떨어진 성스러운 깃털."},
+    {"id": "boss_abyss_crystal", "name": "심연의 결정", "rarity": "신화", "isBoss": True, "description": "심연의 군주가 품고 있던 칠흑의 결정."},
+]
+
+CRAFT_RECIPES: list[dict[str, Any]] = [
+    {
+        "id": "rcp_high_stone",
+        "name": "상급 강화석 제작",
+        "outputKind": "material",
+        "outputId": "mat_high_enhance_stone",
+        "outputQty": 1,
+        "goldCost": 250,
+        "materials": {"mat_enhance_stone": 3, "mat_magic_shard": 1},
+        "description": "강화석 3 + 마력 파편 1 → 상급 강화석 1",
+    },
+    {
+        "id": "rcp_chain_guard",
+        "name": "수호병 사슬갑옷",
+        "outputKind": "equip",
+        "outputId": "a_chain_guard",
+        "goldCost": 200,
+        "materials": {"mat_slime_gel": 3, "mat_goblin_tooth": 2},
+        "description": "초반 방어구 제작 (Lv.5 갑옷)",
+    },
+    {
+        "id": "rcp_wolf_bow",
+        "name": "늑대 힘줄 장궁",
+        "outputKind": "equip",
+        "outputId": "w_wolf_longbow",
+        "goldCost": 300,
+        "materials": {"mat_wolf_pelt": 3, "mat_bat_wing": 2},
+        "description": "민첩형 장궁 제작 (Lv.7 무기)",
+    },
+    {
+        "id": "rcp_cobalt_wand",
+        "name": "코볼트 광석 지팡이",
+        "outputKind": "equip",
+        "outputId": "w_cobalt_wand",
+        "goldCost": 320,
+        "materials": {"mat_iron_ore": 3, "mat_magic_shard": 2},
+        "description": "마법형 지팡이 제작 (Lv.8 무기)",
+    },
+    {
+        "id": "rcp_orc_ironplate",
+        "name": "오크 철갑 흉갑",
+        "outputKind": "equip",
+        "outputId": "a_orc_ironplate",
+        "goldCost": 500,
+        "materials": {"mat_iron_ore": 5, "mat_wolf_pelt": 2},
+        "description": "튼튼한 중갑 제작 (Lv.11 갑옷)",
+    },
+    {
+        "id": "rcp_chieftain_cleaver",
+        "name": "족장의 혈도끼",
+        "outputKind": "equip",
+        "outputId": "w_chieftain_cleaver",
+        "goldCost": 900,
+        "materials": {"boss_orc_heart": 2, "mat_iron_ore": 5},
+        "description": "제작 전용 보스 무기 (Lv.15 영웅 · 전사)",
+    },
+    {
+        "id": "rcp_chief_scepter",
+        "name": "부족장의 주술 홀",
+        "outputKind": "equip",
+        "outputId": "w_chief_scepter",
+        "goldCost": 850,
+        "materials": {"boss_orc_heart": 2, "mat_magic_shard": 3},
+        "description": "보스 마법 무기 제작 (Lv.12 영웅 · 마법/사제)",
+    },
+    {
+        "id": "rcp_golem_visage",
+        "name": "고대 골렘의 철면",
+        "outputKind": "equip",
+        "outputId": "h_golem_visage",
+        "goldCost": 1300,
+        "materials": {"boss_golem_core": 2, "mat_iron_ore": 6},
+        "description": "제작 전용 보스 투구 (Lv.20 영웅)",
+    },
+    {
+        "id": "rcp_golem_plate",
+        "name": "고대 석조 외갑",
+        "outputKind": "equip",
+        "outputId": "a_golem_plate",
+        "goldCost": 1500,
+        "materials": {"boss_golem_core": 2, "mat_iron_ore": 8, "mat_magic_shard": 2},
+        "description": "보스 갑옷 제작 (Lv.15 영웅)",
+    },
+    {
+        "id": "rcp_warlord_greaves",
+        "name": "대전사의 강철 각반",
+        "outputKind": "equip",
+        "outputId": "o_warlord_greaves",
+        "goldCost": 2200,
+        "materials": {"boss_warlord_horn": 2, "mat_iron_ore": 8, "mat_high_enhance_stone": 1},
+        "description": "제작 전용 보스 각반 (Lv.25 전설)",
+    },
+    {
+        "id": "rcp_celestial_robe",
+        "name": "천공의 성의",
+        "outputKind": "equip",
+        "outputId": "a_celestial_robe",
+        "goldCost": 3500,
+        "materials": {"boss_divine_feather": 2, "mat_magic_shard": 6, "mat_high_enhance_stone": 2},
+        "description": "제작 전용 보스 갑옷 (Lv.30 전설)",
+    },
+    {
+        "id": "rcp_abyss_reaper",
+        "name": "심연의 대검",
+        "outputKind": "equip",
+        "outputId": "w_abyss_reaper",
+        "goldCost": 5500,
+        "materials": {"boss_abyss_crystal": 2, "boss_warlord_horn": 1, "mat_iron_ore": 10, "mat_high_enhance_stone": 3},
+        "description": "제작 전용 신화 무기 (Lv.30 · 전사)",
+    },
+    {
+        "id": "rcp_abyss_bow",
+        "name": "심연의 흑궁",
+        "outputKind": "equip",
+        "outputId": "w_abyss_bow",
+        "goldCost": 5500,
+        "materials": {"boss_abyss_crystal": 2, "boss_divine_feather": 1, "mat_wolf_pelt": 6, "mat_high_enhance_stone": 3},
+        "description": "제작 전용 신화 무기 (Lv.30 · 궁수)",
+    },
+    {
+        "id": "rcp_abyss_grimoire",
+        "name": "심연의 마도서",
+        "outputKind": "equip",
+        "outputId": "w_abyss_grimoire",
+        "goldCost": 5500,
+        "materials": {"boss_abyss_crystal": 2, "boss_divine_feather": 1, "mat_magic_shard": 10, "mat_high_enhance_stone": 3},
+        "description": "제작 전용 신화 무기 (Lv.30 · 마법/사제)",
+    },
+]
+
+MAX_ENHANCE_LEVEL = 15
+
+# 슬롯별 강화 +1당 고정 스탯 보너스 + 착용 장비 옵션 +8%/레벨 증폭
+ENHANCE_LEVEL_PCT_PER_STEP = 8.0
+ENHANCE_SLOT_FLAT_BONUS: dict[str, dict[str, int]] = {
+    "weapon": {"flatPhysPower": 4, "flatMagPower": 4},
+    "helmet": {"def": 3, "flatHp": 12},
+    "armor": {"def": 4, "flatHp": 22},
+    "greaves": {"def": 3, "flatHp": 12},
+    "boots": {"agi": 1, "flatHp": 10},
+}
+
+# target_level -> {successPct, goldCost, materials, downgradeOnFail}
+ENHANCE_TABLE: dict[int, dict[str, Any]] = {
+    1:  {"successPct": 100, "goldCost": 150,  "materials": {"mat_enhance_stone": 1}, "downgradeOnFail": False},
+    2:  {"successPct": 90,  "goldCost": 220,  "materials": {"mat_enhance_stone": 1}, "downgradeOnFail": False},
+    3:  {"successPct": 80,  "goldCost": 320,  "materials": {"mat_enhance_stone": 2}, "downgradeOnFail": False},
+    4:  {"successPct": 70,  "goldCost": 450,  "materials": {"mat_enhance_stone": 2}, "downgradeOnFail": False},
+    5:  {"successPct": 60,  "goldCost": 600,  "materials": {"mat_enhance_stone": 3}, "downgradeOnFail": False},
+    6:  {"successPct": 55,  "goldCost": 900,  "materials": {"mat_enhance_stone": 3, "mat_high_enhance_stone": 1}, "downgradeOnFail": False},
+    7:  {"successPct": 45,  "goldCost": 1200, "materials": {"mat_enhance_stone": 4, "mat_high_enhance_stone": 1}, "downgradeOnFail": False},
+    8:  {"successPct": 38,  "goldCost": 1600, "materials": {"mat_enhance_stone": 4, "mat_high_enhance_stone": 1}, "downgradeOnFail": False},
+    9:  {"successPct": 32,  "goldCost": 2000, "materials": {"mat_enhance_stone": 5, "mat_high_enhance_stone": 2}, "downgradeOnFail": False},
+    10: {"successPct": 25,  "goldCost": 2400, "materials": {"mat_enhance_stone": 5, "mat_high_enhance_stone": 2}, "downgradeOnFail": False},
+    11: {"successPct": 20,  "goldCost": 3000, "materials": {"mat_high_enhance_stone": 2}, "downgradeOnFail": True},
+    12: {"successPct": 16,  "goldCost": 3600, "materials": {"mat_high_enhance_stone": 3}, "downgradeOnFail": True},
+    13: {"successPct": 13,  "goldCost": 4200, "materials": {"mat_high_enhance_stone": 3}, "downgradeOnFail": True},
+    14: {"successPct": 10,  "goldCost": 5000, "materials": {"mat_high_enhance_stone": 4}, "downgradeOnFail": True},
+    15: {"successPct": 8,   "goldCost": 6000, "materials": {"mat_high_enhance_stone": 5}, "downgradeOnFail": True},
+}
+
 _EQUIP_BY_ID: dict[str, dict[str, Any]] = {i["id"]: i for i in EQUIPMENT}
 _SET_BY_ID: dict[str, dict[str, Any]] = {s["id"]: s for s in EQUIPMENT_SETS}
 _ENGRAVING_BY_ID: dict[str, dict[str, Any]] = {e["id"]: e for e in ENGRAVINGS}
 _CONSUMABLE_BY_ID: dict[str, dict[str, Any]] = {i["id"]: i for i in CONSUMABLES}
+_MATERIAL_BY_ID: dict[str, dict[str, Any]] = {m["id"]: m for m in MATERIALS}
+_RECIPE_BY_ID: dict[str, dict[str, Any]] = {r["id"]: r for r in CRAFT_RECIPES}
 _MONSTER_BY_ID: dict[str, dict[str, Any]] = {m["id"]: m for m in MONSTERS}
 _DUNGEON_BY_ID: dict[str, dict[str, Any]] = {d["id"]: d for d in DUNGEONS}
 _CLASS_BY_ID: dict[str, dict[str, Any]] = {
@@ -2834,6 +3192,14 @@ def get_engraving_by_id(engraving_id: str | None) -> dict[str, Any] | None:
 
 def get_consumable_by_id(item_id: str | None) -> dict[str, Any] | None:
     return _CONSUMABLE_BY_ID.get(item_id) if item_id else None
+
+
+def get_material_by_id(material_id: str | None) -> dict[str, Any] | None:
+    return _MATERIAL_BY_ID.get(material_id) if material_id else None
+
+
+def get_recipe_by_id(recipe_id: str | None) -> dict[str, Any] | None:
+    return _RECIPE_BY_ID.get(recipe_id) if recipe_id else None
 
 
 def get_monster_by_id(monster_id: str | None) -> dict[str, Any] | None:
