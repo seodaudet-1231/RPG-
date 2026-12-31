@@ -478,10 +478,30 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
     return embed, view
 
 
-def build_shop_view(player: dict[str, Any], tab: str = "weapon") -> tuple[discord.Embed, discord.ui.View]:
+def normalize_shop_qty_mode(raw: str | None) -> str:
+    s = (raw or "1").strip().lower()
+    if s in ("max", "최대", "올인"):
+        return "max"
+    if s.isdigit():
+        n = int(s)
+        if 1 <= n <= 999:
+            return str(n)
+    return "1"
+
+
+def resolve_shop_buy_count(gold: int, unit_price: int, qty_mode: str) -> int:
+    mode = normalize_shop_qty_mode(qty_mode)
+    if mode == "max":
+        return max(0, int(gold) // max(1, int(unit_price)))
+    return int(mode)
+
+
+def build_shop_view(player: dict[str, Any], tab: str = "weapon", qty_mode: str = "1") -> tuple[discord.Embed, discord.ui.View]:
     is_cons = tab == "consumable"
     is_ammo = tab == "ammo"
     is_mat = tab == "material"
+    is_stackable = is_cons or is_ammo or is_mat
+    qty_mode = normalize_shop_qty_mode(qty_mode)
     if is_cons:
         items = [c for c in CONSUMABLES if c.get("kind") not in ("ammo", "material")]
     elif is_ammo:
@@ -499,21 +519,51 @@ def build_shop_view(player: dict[str, Any], tab: str = "weapon") -> tuple[discor
                 s_tag = f" ({sdef['name']})"
         return f"• **{e['name']}** [{e['rarity']}]{s_tag}\n  └ Lv.{e['levelReq']} · **{e['price']:,} G**\n  └ {format_equip_bonuses(e)}"
 
-    if is_cons or is_ammo or is_mat:
-        desc_lines = []
+    gold = int(player.get("gold", 0))
+    if is_stackable:
+        if qty_mode == "max":
+            qty_header = "구매 수량: **최대** (보유 골드로 일괄 구매)"
+        else:
+            bundle_note = " 묶음" if is_ammo else ""
+            qty_header = f"구매 수량: **x{qty_mode}{bundle_note}**"
+        desc_lines = [qty_header, ""]
         for c in items:
-            qty_txt = f" ({c['packQty']}발)" if c.get("kind") == "ammo" and c.get("packQty") else ""
-            desc_lines.append(f"• **{c['name']}**{qty_txt}\n  └ **{c['price']:,} G** · {c['description']}")
+            pack_qty = int(c.get("packQty", 1))
+            buy_cnt = resolve_shop_buy_count(gold, c["price"], qty_mode)
+            total_cost = int(c["price"]) * buy_cnt
+            total_qty = pack_qty * buy_cnt
+            if is_ammo and pack_qty > 1:
+                if qty_mode == "max":
+                    if buy_cnt > 0:
+                        price_line = f"개당 {c['price']:,} G · 최대 **{buy_cnt:,}묶음({total_qty:,}발) = {total_cost:,} G**"
+                    else:
+                        price_line = f"{c['price']:,} G (골드 부족)"
+                elif buy_cnt > 1:
+                    price_line = f"{c['price']:,} G × {buy_cnt:,}묶음({total_qty:,}발) = **{total_cost:,} G**"
+                else:
+                    price_line = f"**{c['price']:,} G** · {c['description']}"
+                desc_lines.append(f"• **{c['name']}** ({pack_qty}발/묶음)\n  └ {price_line}")
+            else:
+                if qty_mode == "max":
+                    if buy_cnt > 0:
+                        price_line = f"개당 {c['price']:,} G · 최대 **{total_qty:,}개 = {total_cost:,} G**"
+                    else:
+                        price_line = f"{c['price']:,} G (골드 부족)"
+                elif buy_cnt > 1:
+                    price_line = f"{c['price']:,} G × {total_qty:,}개 = **{total_cost:,} G**"
+                else:
+                    price_line = f"**{c['price']:,} G** · {c['description']}"
+                desc_lines.append(f"• **{c['name']}**\n  └ {price_line}")
         desc = "\n".join(desc_lines)
     else:
         desc = "\n".join(_shop_line(e) for e in items[:25])
-    embed = discord.Embed(color=COLORS["warning"], title=f"상점 — 보유 {player['gold']:,} G", description=desc[:4000] or "판매 상품이 없습니다.")
+    embed = discord.Embed(color=COLORS["warning"], title=f"상점 — 보유 {gold:,} G", description=desc[:4000] or "판매 상품이 없습니다.")
     embed.set_footer(text="보스 장비·보스 재료는 상점에서 판매하지 않습니다. (/제작 · /강화 활용)")
     view = _new_view()
     for t_key, label in (("weapon", "무기"), ("helmet", "투구"), ("armor", "갑옷"), ("greaves", "각반"), ("boots", "신발")):
         view.add_item(
             discord.ui.Button(
-                custom_id=_cid(player["userId"], "shop_tab", t_key),
+                custom_id=_cid(player["userId"], "shop_tab", f"{t_key}|{qty_mode}"),
                 label=label,
                 style=discord.ButtonStyle.primary if tab == t_key else discord.ButtonStyle.secondary,
                 row=0,
@@ -522,7 +572,7 @@ def build_shop_view(player: dict[str, Any], tab: str = "weapon") -> tuple[discor
     for t_key, label in (("consumable", "물약·소모품"), ("ammo", "화살·총탄"), ("material", "강화석")):
         view.add_item(
             discord.ui.Button(
-                custom_id=_cid(player["userId"], "shop_tab", t_key),
+                custom_id=_cid(player["userId"], "shop_tab", f"{t_key}|{qty_mode}"),
                 label=label,
                 style=discord.ButtonStyle.primary if tab == t_key else discord.ButtonStyle.secondary,
                 row=1,
@@ -534,23 +584,58 @@ def build_shop_view(player: dict[str, Any], tab: str = "weapon") -> tuple[discor
             if is_mat
             else ("구매할 화살·총탄 선택" if is_ammo else ("구매할 물약 선택" if is_cons else "구매할 장비 선택"))
         )
+        options = []
+        for i in items[:25]:
+            if is_stackable:
+                pack_qty = int(i.get("packQty", 1))
+                buy_cnt = resolve_shop_buy_count(gold, i["price"], qty_mode)
+                total_cost = int(i["price"]) * buy_cnt
+                total_qty = pack_qty * buy_cnt
+                if qty_mode == "max" and buy_cnt <= 0:
+                    opt_label = f"{i['name']} (골드 부족)"
+                elif is_ammo and pack_qty > 1 and buy_cnt > 1:
+                    opt_label = f"{i['name']} x{total_qty:,} ({buy_cnt:,}묶음) — {total_cost:,} G"
+                elif is_ammo and pack_qty > 1:
+                    opt_label = f"{i['name']} x{pack_qty:,} — {i['price']:,} G"
+                else:
+                    opt_label = f"{i['name']} x{total_qty:,} — {total_cost:,} G"
+                opt_desc = i["description"]
+            else:
+                opt_label = f"{i['name']} — {i['price']:,} G"
+                opt_desc = f"Lv.{i['levelReq']} · {format_equip_bonuses(i)}"
+            options.append(
+                discord.SelectOption(
+                    label=opt_label[:100],
+                    value=i["id"],
+                    description=opt_desc[:100],
+                )
+            )
         view.add_item(
             discord.ui.Select(
-                custom_id=_cid(player["userId"], "buy_cons" if (is_cons or is_ammo or is_mat) else "buy_equip"),
+                custom_id=_cid(player["userId"], "buy_cons", qty_mode) if is_stackable else _cid(player["userId"], "buy_equip"),
                 placeholder=placeholder,
                 row=2,
-                options=[
-                    discord.SelectOption(
-                        label=(
-                            f"{i['name']} x{i['packQty']} — {i['price']} G"
-                            if i.get("kind") == "ammo" and i.get("packQty")
-                            else f"{i['name']} — {i['price']} G"
-                        )[:100],
-                        value=i["id"],
-                        description=(i["description"] if (is_cons or is_ammo or is_mat) else f"Lv.{i['levelReq']} · {format_equip_bonuses(i)}")[:100],
-                    )
-                    for i in items[:25]
-                ],
+                options=options,
+            )
+        )
+    if is_stackable:
+        presets = (("1", "x1"), ("5", "x5"), ("10", "x10"), ("max", "최대"))
+        for p_val, p_label in presets:
+            view.add_item(
+                discord.ui.Button(
+                    custom_id=_cid(player["userId"], "shop_qty", f"{tab}|{p_val}"),
+                    label=p_label,
+                    style=discord.ButtonStyle.primary if qty_mode == p_val else discord.ButtonStyle.secondary,
+                    row=3,
+                )
+            )
+        is_custom = qty_mode not in ("1", "5", "10", "max")
+        view.add_item(
+            discord.ui.Button(
+                custom_id=_cid(player["userId"], "shop_qty_modal", tab),
+                label=f"직접 ({qty_mode})" if is_custom else "직접입력",
+                style=discord.ButtonStyle.primary if is_custom else discord.ButtonStyle.secondary,
+                row=3,
             )
         )
     return embed, view

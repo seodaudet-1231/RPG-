@@ -120,7 +120,45 @@ from .ui import (
     build_trade_editor_view,
     build_trade_invite_view,
     build_trade_view,
+    normalize_shop_qty_mode,
+    resolve_shop_buy_count,
 )
+
+
+class _ShopQtyModal(discord.ui.Modal, title="구매 수량 입력"):
+    qty_input = discord.ui.TextInput(
+        label="구매 수량 (1~999 또는 최대)",
+        placeholder="예: 10, 25, 최대",
+        max_length=10,
+        required=True,
+    )
+
+    def __init__(self, owner_id: str, tab: str) -> None:
+        super().__init__()
+        self.owner_id = owner_id
+        self.tab = tab
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if str(interaction.user.id) != self.owner_id:
+            await interaction.response.send_message("본인의 상점 메뉴만 조작할 수 있습니다.", ephemeral=True)
+            return
+        raw = (self.qty_input.value or "").strip().lower()
+        if raw in ("max", "최대", "올인"):
+            qty_mode = "max"
+        elif raw.isdigit() and 1 <= int(raw) <= 999:
+            qty_mode = str(int(raw))
+        else:
+            await interaction.response.send_message("1~999 사이의 숫자 또는 '최대'를 입력해 주세요.", ephemeral=True)
+            return
+        player = get_player(self.owner_id)
+        if not player:
+            await interaction.response.send_message("캐릭터 정보를 찾을 수 없습니다.", ephemeral=True)
+            return
+        embed, view = build_shop_view(player, self.tab, qty_mode)
+        if interaction.message is not None:
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+        else:
+            await interaction.response.send_message(**_edit_kwargs(embed, view), ephemeral=True)
 
 
 def _send_kwargs(embed: discord.Embed, view: discord.ui.View | None) -> dict[str, Any]:
@@ -738,8 +776,30 @@ class FantasyRpgBot(discord.Client):
             return
 
         if action == "shop_tab":
-            embed, view = build_shop_view(player, param)
+            if "|" in param:
+                next_tab, raw_qty = param.split("|", 1)
+                qty_mode = normalize_shop_qty_mode(raw_qty)
+            else:
+                next_tab = param
+                qty_mode = "1"
+            embed, view = build_shop_view(player, next_tab, qty_mode)
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "shop_qty":
+            if "|" in param:
+                next_tab, raw_qty = param.split("|", 1)
+                qty_mode = normalize_shop_qty_mode(raw_qty)
+            else:
+                next_tab = "consumable"
+                qty_mode = normalize_shop_qty_mode(param)
+            embed, view = build_shop_view(player, next_tab, qty_mode)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "shop_qty_modal":
+            target_tab = param if param in ("consumable", "ammo", "material") else "consumable"
+            await interaction.response.send_modal(_ShopQtyModal(owner_id, target_tab))
             return
 
         if action == "buy_equip" and values:
@@ -763,22 +823,39 @@ class FantasyRpgBot(discord.Client):
             if not item:
                 await interaction.response.send_message("없는 상품입니다.", ephemeral=True)
                 return
-            if player["gold"] < item["price"]:
-                await interaction.response.send_message(f"골드가 부족합니다. ({player['gold']}/{item['price']} G)", ephemeral=True)
+            qty_mode = normalize_shop_qty_mode(param)
+            buy_cnt = resolve_shop_buy_count(int(player["gold"]), int(item["price"]), qty_mode)
+            if buy_cnt <= 0:
+                await interaction.response.send_message(
+                    f"골드가 부족합니다. ({player['gold']:,}/{item['price']:,} G)",
+                    ephemeral=True,
+                )
                 return
-            player["gold"] -= item["price"]
-            qty = int(item.get("packQty", 1))
+            total_cost = int(item["price"]) * buy_cnt
+            if player["gold"] < total_cost:
+                await interaction.response.send_message(
+                    f"골드가 부족합니다. ({player['gold']:,}/{total_cost:,} G)",
+                    ephemeral=True,
+                )
+                return
+            player["gold"] -= total_cost
+            pack_qty = int(item.get("packQty", 1))
+            total_qty = pack_qty * buy_cnt
             if item.get("kind") == "material":
                 mid = item.get("materialId") or item["id"]
                 mats = player.setdefault("materials", {})
-                mats[mid] = int(mats.get(mid, 0)) + qty
+                mats[mid] = int(mats.get(mid, 0)) + total_qty
+                owned = mats[mid]
+                unit_lbl = "개"
                 next_tab = "material"
             else:
-                player["consumables"][item["id"]] = player["consumables"].get(item["id"], 0) + qty
+                player["consumables"][item["id"]] = int(player["consumables"].get(item["id"], 0)) + total_qty
+                owned = player["consumables"][item["id"]]
+                unit_lbl = "발" if item.get("kind") == "ammo" else "개"
                 next_tab = "ammo" if item.get("kind") == "ammo" else "consumable"
             set_player(player)
-            embed, view = build_shop_view(player, next_tab)
-            embed.set_footer(text=f"{item['name']} x{qty} 구매 완료! (-{item['price']:,} G)")
+            embed, view = build_shop_view(player, next_tab, qty_mode)
+            embed.set_footer(text=f"{item['name']} x{total_qty:,} 구매 완료! (-{total_cost:,} G · 보유 {owned:,}{unit_lbl})")
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
