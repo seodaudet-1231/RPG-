@@ -399,17 +399,34 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
     mats = player.get("materials") or {}
     mat_lines = [f"• {m['name']} x{int(mats[m['id']])}" for m in MATERIALS if int(mats.get(m["id"], 0)) > 0]
 
+    def _cap_lines(items: list[str], limit: int = 1000, empty: str = "없음") -> str:
+        if not items:
+            return empty
+        out: list[str] = []
+        total = 0
+        for idx, line in enumerate(items):
+            add = len(line) + (1 if out else 0)
+            if total + add > limit:
+                rem = len(items) - idx
+                suffix = f"\n… 외 {rem}개"
+                if total + len(suffix) <= 1024:
+                    out.append(f"… 외 {rem}개")
+                break
+            out.append(line)
+            total += add
+        return "\n".join(out)[:1024]
+
     embed = discord.Embed(color=COLORS["info"], title=f"{player['name']} · 장비 / 인벤토리")
-    embed.add_field(name="착용 중인 장비", value="\n".join(eq_lines), inline=False)
+    embed.add_field(name="착용 중인 장비", value=_cap_lines(eq_lines, empty="착용 중인 장비가 없습니다."), inline=False)
     if d.get("activeSets"):
         set_lines = [f"• **{st['name']}** ({st['count']}피스 · {st['tier']}세트)\n  └ {format_bonus_dict(st['bonuses'])}" for st in d["activeSets"]]
-        embed.add_field(name="적용 중인 세트 효과", value="\n".join(set_lines), inline=False)
-    embed.add_field(name=f"가방 ({len(player['inventory'])}개)", value="\n".join(inv_lines) or "보유 중인 여분 장비가 없습니다.", inline=False)
-    embed.add_field(name="소비 아이템", value="\n".join(pot_lines), inline=False)
+        embed.add_field(name="적용 중인 세트 효과", value=_cap_lines(set_lines), inline=False)
+    embed.add_field(name=f"가방 ({len(player['inventory'])}개)", value=_cap_lines(inv_lines, empty="보유 중인 여분 장비가 없습니다."), inline=False)
+    embed.add_field(name="소비 아이템", value=_cap_lines(pot_lines), inline=False)
     if ammo_lines:
-        embed.add_field(name="화살 · 총탄 (궁수/독왕)", value="\n".join(ammo_lines), inline=False)
+        embed.add_field(name="화살 · 총탄 (궁수/독왕)", value=_cap_lines(ammo_lines), inline=False)
     if mat_lines:
-        embed.add_field(name="보유 재료 · 강화석", value="\n".join(mat_lines)[:1024], inline=False)
+        embed.add_field(name="보유 재료 · 강화석", value=_cap_lines(mat_lines), inline=False)
 
     view = _new_view()
     row = 0
@@ -426,7 +443,7 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
             elif not can_equip_item(player, item):
                 desc = f"[착용 불가] {desc}"
             equip_opts.append(
-                discord.ui.SelectOption(
+                discord.SelectOption(
                     label=f"{item['name']} ({SLOT_LABELS[item['slot']]} · Lv.{item['levelReq']})"[:100],
                     value=iid,
                     description=desc[:100],
@@ -436,7 +453,7 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
                 discord.SelectOption(
                     label=f"{item['name']} — +{round(item['price'] * 0.5)} G"[:100],
                     value=iid,
-                    description=f"등급: {item['rarity']} · 보유 {counts[iid]}개",
+                    description=f"등급: {item['rarity']} · 보유 {counts[iid]}개"[:100],
                 )
             )
         if equip_opts:
