@@ -23,6 +23,7 @@ from .game_data import (
     POISON_KING_CLASS,
     PREDATOR_CLASS,
     RARE_CLASS_IDS,
+    HIDDEN_UNLOCK_REQ,
     RARE_UNLOCK_REQ,
     START_STAT_POINTS,
     STAT_POINTS_PER_LEVEL,
@@ -393,6 +394,7 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
             "pvpLosses": 0,
             "hunterPoisonCount": 0,
             "berserkerKills": 0,
+            "berserkerPvpWinStreak": 0,
             "predatorStacks": 0,
             "adventurerDeaths": 0,
         },
@@ -739,7 +741,7 @@ def ensure_hidden_promotions(player: dict[str, Any]) -> bool:
     if (
         player.get("classId") == "warrior"
         and player.get("advancementTier2") == "war_t2_berserker"
-        and int(rec.get("berserkerKills", 0)) >= 50
+        and int(rec.get("berserkerPvpWinStreak", 0)) >= HIDDEN_UNLOCK_REQ["predator_pvp_streak"]
     ):
         _promote_player_record_hidden(player, PREDATOR_CLASS)
         return True

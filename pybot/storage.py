@@ -13,6 +13,7 @@ from .game_data import (
     MIMIC_CLASS,
     POISON_KING_CLASS,
     PREDATOR_CLASS,
+    HIDDEN_UNLOCK_REQ,
     RARE_UNLOCK_REQ,
     START_STAT_POINTS,
     STAT_POINTS_PER_LEVEL,
@@ -81,6 +82,7 @@ def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None
         "pvpLosses",
         "hunterPoisonCount",
         "berserkerKills",
+        "berserkerPvpWinStreak",
         "predatorStacks",
         "adventurerDeaths",
     ):
@@ -117,7 +119,7 @@ def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None
     if (
         raw.get("classId") == "warrior"
         and raw.get("advancementTier2") == "war_t2_berserker"
-        and int(rec.get("berserkerKills", 0)) >= 50
+        and int(rec.get("berserkerPvpWinStreak", 0)) >= HIDDEN_UNLOCK_REQ["predator_pvp_streak"]
     ):
         _promote_raw(raw, PREDATOR_CLASS)
         return raw, True

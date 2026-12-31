@@ -19,6 +19,7 @@ from .formulas import (
 )
 from .game_data import (
     HIDDEN_CLASS_IDS,
+    HIDDEN_UNLOCK_REQ,
     RARE_UNLOCK_REQ,
     STARTER_CLASS,
     get_class_meta,
@@ -960,13 +961,14 @@ def _execute_skill(
         target = next((e for e in living_enemies if e["id"] == preferred_target_id), None) or (living_enemies[0] if living_enemies else None)
         if not target:
             return
-        target["burnTurns"] = max(target.get("burnTurns", 0), 2)
-        target["freezeTurns"] = max(target.get("freezeTurns", 0), 2)
-        target["paralyzeTurns"] = max(target.get("paralyzeTurns", 0), 2)
-        target["poisonTurns"] = max(target.get("poisonTurns", 0), 2)
+        turns = int(skill.get("durationTurns", 3))
+        target["burnTurns"] = max(target.get("burnTurns", 0), turns)
+        target["freezeTurns"] = max(target.get("freezeTurns", 0), turns)
+        target["paralyzeTurns"] = max(target.get("paralyzeTurns", 0), turns)
+        target["poisonTurns"] = max(target.get("poisonTurns", 0), turns)
         target["poisonPct"] = max(float(target.get("poisonPct", 0.0)), 5.0)
         target["lastDamagedById"] = actor["id"]
-        logs.append(f"{actor['name']} [망령의 저주] -> {target['name']} 화상·빙결·마비·맹독 부여 (각 2턴)")
+        logs.append(f"{actor['name']} [망령의 저주] -> {target['name']} 화상·빙결·마비·맹독 부여 (각 {turns}턴)")
         return
 
     # 비숍 신의 가호 / 주교 후보 격려의 기도
@@ -1032,13 +1034,13 @@ def _execute_skill(
             extra_crit_chance=actor["critChanceBonus"] if actor.get("buffTurns", 0) > 0 else 0,
             extra_crit_damage=actor["critDmgBonus"] if actor.get("buffTurns", 0) > 0 else 0,
             attacker_dmg_buff_pct=actor["damageBuffPct"] if actor.get("buffTurns", 0) > 0 else 0,
-            multiplier=float(stacks),
+            multiplier=float(stacks) * 0.8,
         )
         hit_dmg = max(1, round(res["damage"] * ammo_mult)) if ammo_mult > 1.0 else res["damage"]
         mit = apply_damage_with_mitigation(target, hit_dmg)
         target["lastDamagedById"] = actor["id"]
         crit_txt = " 치명타!" if res["isCrit"] else ""
-        logs.append(f"{actor['name']} [만개독화 · {stacks}스택 폭발({stacks * 100}%)] -> {target['name']} {mit['hpLost']}{crit_txt}")
+        logs.append(f"{actor['name']} [만개독화 · {stacks}스택 폭발({stacks * 80}%)] -> {target['name']} {mit['hpLost']}{crit_txt}")
         _hit_reactions(actor, target, mit)
         if target["hp"] > 0:
             _apply_ammo_status(ammo, target, logs, float(actor.get("statusProcBonus", 0.0)))
@@ -1762,7 +1764,7 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
                 rec["adventurerDeaths"] = int(rec.get("adventurerDeaths", 0)) + 1
                 promoted_name = ensure_rare_promotions(p)
                 if promoted_name:
-                    logs.append(f"✨ 모험가 패배 {RARE_UNLOCK_REQ['undead_deaths']}회 달성 — {p['name']}이(가) 희귀 직업 [{promoted_name}](으)로 각성했습니다!")
+                    logs.append(f"★ 모험가 패배 {RARE_UNLOCK_REQ['undead_deaths']}회 달성 — {p['name']}이(가) 히든 직업 [{promoted_name}](으)로 전직했습니다!")
                     if str(ha["userId"]) == str(session.get("ownerId")):
                         promoted_to = promoted_name
             set_player(p)
@@ -1862,15 +1864,8 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
             if session["mode"] == "solo" and any(e["monsterId"] == "orc_chieftain" for e in enemies):
                 rec["orcChieftainSolos"] = int(rec.get("orcChieftainSolos", 0)) + 1
 
-            # 광전사 누적 처치 50마리 달성 시 히든 [포식자] 해금 / 포식자는 영구 포식 스택 +1/마리 (상한 없음)
-            if tp["classId"] == "warrior" and tp.get("advancementTier2") == "war_t2_berserker":
-                b_kills = int(rec.get("berserkerKills", 0)) + kill_cnt
-                rec["berserkerKills"] = b_kills
-                set_player(tp)
-                if b_kills >= 50 and combatant and not combatant.get("promotedTo"):
-                    _promote_hidden(combatant, "predator", "광전사 몬스터 처치 50마리 달성", logs)
-                    tp = get_player(uid) or tp
-            elif tp["classId"] == "predator":
+            # 포식자는 영구 포식 스택 +1/마리 (상한 없음)
+            if tp["classId"] == "predator":
                 prev_st = max(0, int(rec.get("predatorStacks", 0)))
                 nxt_st = prev_st + kill_cnt
                 rec["predatorStacks"] = nxt_st
@@ -2097,16 +2092,43 @@ def submit_pvp_action(session: dict[str, Any], user_id: str | int, action: str) 
     return {"error": None, "allReady": ready_count == 2, "readyCount": ready_count}
 
 
-def _record_pvp_result(winner_uid: str | None, loser_uid: str | None) -> None:
+def _record_pvp_result(
+    winner_uid: str | None,
+    loser_uid: str | None,
+    *,
+    winner_combatant: dict[str, Any] | None = None,
+    logs: list[str] | None = None,
+) -> None:
+    req_streak = HIDDEN_UNLOCK_REQ["predator_pvp_streak"]
     if winner_uid:
         wp = get_player(winner_uid)
         if wp:
-            wp.setdefault("statsRecord", {})["pvpWins"] = wp["statsRecord"].get("pvpWins", 0) + 1
-            set_player(wp)
+            wrec = wp.setdefault("statsRecord", {})
+            wrec["pvpWins"] = wrec.get("pvpWins", 0) + 1
+            if wp.get("classId") == "warrior" and wp.get("advancementTier2") == "war_t2_berserker":
+                streak = max(0, int(wrec.get("berserkerPvpWinStreak", 0))) + 1
+                wrec["berserkerPvpWinStreak"] = streak
+                set_player(wp)
+                if streak >= req_streak:
+                    if winner_combatant is not None and logs is not None:
+                        _promote_hidden(winner_combatant, "predator", f"광전사 PvP {req_streak}연승 달성", logs)
+                    else:
+                        from .formulas import ensure_mimic_promotion
+                        if ensure_mimic_promotion(wp):
+                            set_player(wp)
+                elif logs is not None:
+                    logs.append(f"{wp['name']} 광전사 PvP 연승: {streak}/{req_streak}")
+            else:
+                set_player(wp)
     if loser_uid:
         lp = get_player(loser_uid)
         if lp:
-            lp.setdefault("statsRecord", {})["pvpLosses"] = lp["statsRecord"].get("pvpLosses", 0) + 1
+            lrec = lp.setdefault("statsRecord", {})
+            lrec["pvpLosses"] = lrec.get("pvpLosses", 0) + 1
+            if lp.get("classId") == "warrior" and lp.get("advancementTier2") == "war_t2_berserker":
+                if int(lrec.get("berserkerPvpWinStreak", 0)) > 0 and logs is not None:
+                    logs.append(f"{lp['name']} 광전사 PvP 연승이 초기화되었습니다.")
+                lrec["berserkerPvpWinStreak"] = 0
             set_player(lp)
 
 
@@ -2153,7 +2175,7 @@ def resolve_pvp_round(session: dict[str, Any]) -> dict[str, Any]:
         if f1["hp"] <= 0 and f2["hp"] <= 0:
             return {"status": "draw", "winner": None, "loser": None, "logs": logs}
         winner, loser = (f1, f2) if f1["hp"] > 0 else (f2, f1)
-        _record_pvp_result(winner["userId"], loser["userId"])
+        _record_pvp_result(winner["userId"], loser["userId"], winner_combatant=winner, logs=logs)
         return {"status": "finished", "winner": winner, "loser": loser, "logs": logs}
 
     session["turn"] += 1
@@ -2167,5 +2189,5 @@ def forfeit_pvp_session(session: dict[str, Any], user_id: str | int) -> dict[str
     winner = f2 if loser is f1 else f1
     session["logs"].append(f"{loser['name']} 기권!")
     _pvp_sessions.pop(session["id"], None)
-    _record_pvp_result(winner["userId"], loser["userId"])
+    _record_pvp_result(winner["userId"], loser["userId"], winner_combatant=winner, logs=session["logs"])
     return {"status": "finished", "winner": winner, "loser": loser, "logs": session["logs"]}

@@ -1114,7 +1114,7 @@ class FantasyRpgBot(discord.Client):
                 embed, view = build_shop_view(p, "weapon")
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
-        @self.tree.command(name="직업", description="일반 · 희귀 직업 도감 둘러보기")
+        @self.tree.command(name="직업", description="직업 도감 둘러보기")
         async def cmd_classes(interaction: discord.Interaction) -> None:
             p = await self._require_player(interaction)
             if p:
@@ -1128,7 +1128,7 @@ class FantasyRpgBot(discord.Client):
                 embed, view = build_skills_view(p)
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
-        @self.tree.command(name="전직", description="1차(Lv.5) · 2차(Lv.20) · 희귀/히든 안내")
+        @self.tree.command(name="전직", description="1차(Lv.5) · 2차(Lv.20) 전직 안내")
         async def cmd_advance(interaction: discord.Interaction) -> None:
             p = await self._require_player(interaction)
             if p:

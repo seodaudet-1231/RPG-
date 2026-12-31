@@ -649,9 +649,9 @@ def build_classes_view(player: dict[str, Any], preview_class_id: str | None = No
             )
         )
 
-    embed.set_footer(text=f"등급: 일반 · 희귀(모험가 특수 각성) · 히든 | 1차 전직 Lv.{ADVANCEMENT_LEVELS['tier1']} · 2차 Lv.{ADVANCEMENT_LEVELS['tier2']}")
+    embed.set_footer(text=f"히든 직업은 특수 조건 달성 시 전직됩니다. | 1차 전직 Lv.{ADVANCEMENT_LEVELS['tier1']} · 2차 Lv.{ADVANCEMENT_LEVELS['tier2']}")
     view = _new_view()
-    view.add_item(discord.ui.Select(custom_id=_cid(player["userId"], "preview_class"), placeholder="직업 둘러보기 (일반 · 희귀)", options=opts[:25], row=0))
+    view.add_item(discord.ui.Select(custom_id=_cid(player["userId"], "preview_class"), placeholder="직업 둘러보기", options=opts[:25], row=0))
     return embed, view
 
 
@@ -672,7 +672,6 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
             name=f"1차 전직 (요구 Lv.{req_t1} · {'가능' if unlocked_t1 else '미달'})",
             value=(
                 "\n".join(t1_lines)[:900]
-                + "\n\n✨ *1차 전직을 선택하기 전 **모험가 상태**에서 특수한 행동을 달성하면 **희귀 직업**으로 자동 각성할 수 있습니다. (`/직업` 참고)*"
             ),
             inline=False,
         )
@@ -969,7 +968,7 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
         "성자": "신성의 대리인 처치",
         "주술사": "흑마법사 체력 5% 미만 보스 처치",
         "독왕": "사냥꾼 중독 100회 달성",
-        "포식자": "광전사 몬스터 처치 50마리 달성",
+        "포식자": "광전사 PvP 10연승 달성",
         "흉내쟁이": "Lv.30 무직 도달",
         "망자": "모험가 전투 패배 100회 달성",
     }
@@ -984,7 +983,7 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
         if result.get("promotedTo"):
             pname = result["promotedTo"]
             reason = reason_map.get(pname, "특수 조건 달성")
-            embed.add_field(name="✨ 희귀 각성", value=f"{reason} — **[희귀] {pname}**(으)로 각성했습니다!", inline=False)
+            embed.add_field(name="★ 히든 전직", value=f"{reason} — **[히든] {pname}**(으)로 전직했습니다!", inline=False)
         return embed, None
 
     r = result["rewards"]
@@ -1011,8 +1010,7 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
     if r.get("promotedTo"):
         pname = r["promotedTo"]
         reason = reason_map.get(pname, "특수 조건 달성")
-        label = "✨ 희귀 각성" if pname == "망자" else "전직"
-        embed.add_field(name=label, value=f"{reason} — **{pname}**(으)로 {'각성' if label.startswith('✨') else '전직'}했습니다!", inline=False)
+        embed.add_field(name="전직", value=f"{reason} — **{pname}**(으)로 전직했습니다!", inline=False)
     if r.get("dungeonId") and r.get("participantCount", 1) >= 2:
         embed.add_field(
             name="파티 보상 지급",
@@ -1123,9 +1121,9 @@ def build_help_embed() -> discord.Embed:
     embed.add_field(
         name="직업 · 전투 · 유저",
         value=(
-            "`/직업` 일반 · 희귀 도감\n"
+            "`/직업` 직업 도감\n"
             "`/스킬` 보유 스킬\n"
-            "`/전직` 1차 · 2차 · 희귀/히든\n"
+            "`/전직` 1차 · 2차 전직 안내\n"
             "`/사냥` 일반·보스 사냥\n"
             "`/던전` 최대 4인 파티 던전\n"
             "`/대결` 1:1 PvP\n"
