@@ -24,6 +24,7 @@ from .combat import (
     forfeit_pvp_session,
     get_active_combat,
     get_party_room,
+    get_pvp_invite,
     get_pvp_session,
     get_session_by_id,
     join_party_room,
@@ -87,6 +88,8 @@ from .trade import (
     confirm_trade,
     create_trade,
     get_trade,
+    get_trade_player,
+    has_active_trade,
 )
 from .ui import (
     build_advancement_view,
@@ -243,6 +246,13 @@ class FantasyRpgBot(discord.Client):
             return
         inv_id, action = parts[1], parts[2]
         if action == "decline":
+            inv = get_pvp_invite(inv_id)
+            if not inv:
+                await interaction.response.send_message("만료되었거나 이미 취소된 대결 신청입니다.", ephemeral=True)
+                return
+            if str(interaction.user.id) not in (inv["challengerId"], inv["targetId"]):
+                await interaction.response.send_message("결투 신청자 또는 대상자만 취소·거절할 수 있습니다.", ephemeral=True)
+                return
             decline_pvp_invite(inv_id)
             await interaction.response.edit_message(
                 embed=discord.Embed(color=COLORS["neutral"], title="대결 취소", description="결투 신청이 거절되었거나 취소되었습니다."),
@@ -349,7 +359,7 @@ class FantasyRpgBot(discord.Client):
             await interaction.response.send_message("아직 수락되지 않은 거래입니다.", ephemeral=True)
             return
 
-        player = get_player(uid)
+        player = get_trade_player(trade, uid)
         if not player:
             await interaction.response.send_message("캐릭터를 찾을 수 없습니다.", ephemeral=True)
             return
@@ -586,6 +596,9 @@ class FantasyRpgBot(discord.Client):
             if not param.isdigit():
                 await interaction.response.send_message("올바르지 않은 슬롯입니다.", ephemeral=True)
                 return
+            if has_active_trade(owner_id):
+                await interaction.response.send_message("거래 진행(대기) 중에는 캐릭터 슬롯을 전환할 수 없습니다.", ephemeral=True)
+                return
             active = get_active_combat(owner_id)
             if active and active["mode"] == "dungeon" and len(active.get("participantIds") or []) > 1:
                 await interaction.response.send_message("파티 던전 진행 중에는 캐릭터 슬롯을 전환할 수 없습니다.", ephemeral=True)
@@ -606,6 +619,9 @@ class FantasyRpgBot(discord.Client):
             if not target_p:
                 await interaction.response.send_message("비어 있는 슬롯입니다.", ephemeral=True)
                 return
+            if has_active_trade(owner_id):
+                await interaction.response.send_message("거래 진행(대기) 중에는 캐릭터를 삭제할 수 없습니다.", ephemeral=True)
+                return
             active = get_active_combat(owner_id)
             if active and active["mode"] == "dungeon" and len(active.get("participantIds") or []) > 1:
                 await interaction.response.send_message("파티 던전 진행 중에는 캐릭터를 삭제할 수 없습니다.", ephemeral=True)
@@ -621,6 +637,9 @@ class FantasyRpgBot(discord.Client):
 
         if action == "slot_delete_confirm":
             idx = int(param) if param.isdigit() else -1
+            if has_active_trade(owner_id):
+                await interaction.response.send_message("거래 진행(대기) 중에는 캐릭터를 삭제할 수 없습니다.", ephemeral=True)
+                return
             active = get_active_combat(owner_id)
             if active and active["mode"] == "dungeon" and len(active.get("participantIds") or []) > 1:
                 await interaction.response.send_message("파티 던전 진행 중에는 캐릭터를 삭제할 수 없습니다.", ephemeral=True)
@@ -1134,6 +1153,9 @@ class FantasyRpgBot(discord.Client):
         async def cmd_slot(interaction: discord.Interaction, 번호: int | None = None) -> None:
             acc = get_or_create_account(interaction.user.id)
             if 번호 is not None:
+                if has_active_trade(interaction.user.id):
+                    await interaction.response.send_message("거래 진행(대기) 중에는 캐릭터 슬롯을 전환할 수 없습니다.", ephemeral=True)
+                    return
                 active = get_active_combat(interaction.user.id)
                 if active and active["mode"] == "dungeon" and len(active.get("participantIds") or []) > 1:
                     await interaction.response.send_message("파티 던전 진행 중에는 캐릭터 슬롯을 전환할 수 없습니다.", ephemeral=True)

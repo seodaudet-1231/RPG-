@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -25,9 +28,11 @@ _REMOVED_RARE_CLASS_IDS = {"rune_knight", "windrunner", "chronomancer", "bard"}
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PLAYERS_FILE = DATA_DIR / "players.json"
+BACKUP_FILE = DATA_DIR / "players.bak.json"
 
 _lock = threading.RLock()
 _accounts: dict[str, dict[str, Any]] = {}
+_load_failed = False
 
 
 def _ensure_dir() -> None:
@@ -144,38 +149,107 @@ def _normalize_account(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     return {"activeSlot": 0, "slots": [item, None]}, True if did_change else False
 
 
-def load_data() -> None:
-    global _accounts
-    with _lock:
-        _ensure_dir()
-        if PLAYERS_FILE.is_file():
-            try:
-                raw_players = json.loads(PLAYERS_FILE.read_text(encoding="utf-8"))
-                migrated = False
-                accounts: dict[str, dict[str, Any]] = {}
-                for k, v in raw_players.items():
-                    acc, changed = _normalize_account(v)
-                    accounts[str(k)] = acc
-                    if changed:
-                        migrated = True
-                _accounts = accounts
-                if migrated:
-                    save_players()
-            except Exception:
-                _accounts = {}
-        else:
-            _accounts = {}
+def _read_accounts_file(path: Path) -> tuple[dict[str, dict[str, Any]], bool]:
+    raw_players = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw_players, dict):
+        raise ValueError("최상위 JSON 구조가 객체(dict)가 아닙니다.")
+    migrated = False
+    accounts: dict[str, dict[str, Any]] = {}
+    for k, v in raw_players.items():
+        if not isinstance(v, dict):
+            raise ValueError(f"유저 데이터({k}) 형식이 올바르지 않습니다.")
+        acc, changed = _normalize_account(v)
+        accounts[str(k)] = acc
+        if changed:
+            migrated = True
+    return accounts, migrated
+
+
+def _fsync_write_text(path: Path, text: str) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(path)
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     _ensure_dir()
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    tmp.replace(path)
+    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if path.is_file() and path.stat().st_size > 0:
+        tmp_bak = BACKUP_FILE.with_name(f".{BACKUP_FILE.name}.{os.getpid()}.tmp")
+        try:
+            shutil.copyfile(path, tmp_bak)
+            with open(tmp_bak, "rb") as bf:
+                os.fsync(bf.fileno())
+            tmp_bak.replace(BACKUP_FILE)
+        except Exception as err:
+            if tmp_bak.exists():
+                tmp_bak.unlink(missing_ok=True)
+            print(f"[저장소] 백업 파일 갱신 실패: {err}")
+    _fsync_write_text(path, serialized)
+
+
+def load_data() -> None:
+    global _accounts, _load_failed
+    with _lock:
+        _ensure_dir()
+        _load_failed = False
+        if PLAYERS_FILE.is_file():
+            try:
+                accounts, migrated = _read_accounts_file(PLAYERS_FILE)
+                _accounts = accounts
+                if migrated or not BACKUP_FILE.is_file():
+                    save_players()
+                return
+            except Exception as err:
+                corrupt_copy = DATA_DIR / f"players.corrupt.{int(time.time())}.json"
+                try:
+                    shutil.copy2(PLAYERS_FILE, corrupt_copy)
+                    print(f"[저장소] players.json 손상 감지({err}). 원본 보관: {corrupt_copy.name}")
+                except Exception as copy_err:
+                    print(f"[저장소] 손상 파일 보관 실패: {copy_err}")
+                if BACKUP_FILE.is_file():
+                    try:
+                        accounts, _ = _read_accounts_file(BACKUP_FILE)
+                        _accounts = accounts
+                        _fsync_write_text(
+                            PLAYERS_FILE,
+                            json.dumps(_accounts, ensure_ascii=False, separators=(",", ":")),
+                        )
+                        print("[저장소] players.bak.json 백업에서 유저 데이터를 복구했습니다.")
+                        return
+                    except Exception as bak_err:
+                        print(f"[저장소] 백업 파일 복구 실패: {bak_err}")
+                _load_failed = True
+                raise RuntimeError(
+                    "players.json 파일이 손상되었고 복구 가능한 백업도 없어 데이터 보호를 위해 봇 시작을 중단합니다."
+                ) from err
+
+        if BACKUP_FILE.is_file():
+            try:
+                accounts, _ = _read_accounts_file(BACKUP_FILE)
+                _accounts = accounts
+                _fsync_write_text(
+                    PLAYERS_FILE,
+                    json.dumps(_accounts, ensure_ascii=False, separators=(",", ":")),
+                )
+                print("[저장소] players.json이 없어 players.bak.json 백업에서 복구했습니다.")
+                return
+            except Exception as bak_err:
+                _load_failed = True
+                raise RuntimeError(
+                    "players.json이 없고 players.bak.json도 손상되어 데이터 보호를 위해 봇 시작을 중단합니다."
+                ) from bak_err
+
+        _accounts = {}
 
 
 def save_players() -> None:
     with _lock:
+        if _load_failed:
+            raise RuntimeError("데이터 로드 실패 상태라 덮어쓰기를 차단했습니다.")
         _atomic_write_json(PLAYERS_FILE, _accounts)
 
 

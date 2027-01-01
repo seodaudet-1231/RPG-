@@ -423,6 +423,10 @@ def _promote_hidden(actor: dict[str, Any], new_class_id: str, reason_text: str, 
     elif new_class_id == "undead":
         actor["lifestealBonusPct"] = float(actor.get("lifestealBonusPct", 0.0)) + 12.0
         actor["undying"] = True
+    elif new_class_id == "brawler":
+        is_unarmed = bool(actor.get("unarmed"))
+        actor["alwaysPriority"] = is_unarmed
+        actor["passiveDmgReducePct"] = 25.0 if is_unarmed else 0.0
 
     tp = get_player(actor["userId"])
     if tp:
@@ -506,6 +510,16 @@ def _check_hidden_unlocks_on_kill(
         return
     mob_id = target.get("monsterId")
     mob = get_monster_by_id(mob_id) if mob_id else None
+
+    # 희귀 직업 무투가: 전사로 장비 없이 오크 처치
+    if (
+        actor.get("classId") == "warrior"
+        and actor.get("unarmed")
+        and mob_id in ("orc", "orc_chieftain", "orc_warlord")
+    ):
+        _promote_hidden(actor, "brawler", "전사로 장비 없이 오크 처치", logs)
+        return
+
     is_boss = bool(mob and mob.get("isBoss"))
     if not is_boss:
         return
@@ -711,13 +725,21 @@ def _execute_skill(
         if mit.get("triggeredUndying"):
             logs.append(f"{tgt['name']} [{_undying_tag(tgt)}] 치명적인 피해를 버텨 체력 1로 생존!")
         if tgt.get("parryTurns", 0) > 0 and tgt.get("reflectPct", 0) > 0 and attacker["hp"] > 0:
-            counter_raw = max(1, round(tgt["physPower"] * (tgt["reflectPct"] / 100.0)))
-            c_res = resolve_damage(raw_power=counter_raw, target_def=attacker["def"], crit_chance=tgt["critChance"], crit_damage=tgt["critDamage"])
-            if not c_res["dodged"]:
-                c_mit = apply_damage_with_mitigation(attacker, c_res["damage"])
-                logs.append(f"{tgt['name']} [패링 반격] -> {attacker['name']} {c_mit['hpLost']}!")
-                if c_mit.get("triggeredUndying"):
+            if tgt.get("reflectIncoming"):
+                pre_mit = int(mit.get("hpLost", 0)) + int(mit.get("absorbedByShield", 0)) + int(mit.get("reducedBySkill", 0))
+                reflected = max(1, round(pre_mit * (tgt["reflectPct"] / 100.0)))
+                r_mit = apply_damage_with_mitigation(attacker, reflected)
+                logs.append(f"{tgt['name']} [반격] -> {attacker['name']} {r_mit['hpLost']} 반사!")
+                if r_mit.get("triggeredUndying"):
                     logs.append(f"{attacker['name']} [{_undying_tag(attacker)}] 체력 1로 생존!")
+            else:
+                counter_raw = max(1, round(tgt["physPower"] * (tgt["reflectPct"] / 100.0)))
+                c_res = resolve_damage(raw_power=counter_raw, target_def=attacker["def"], crit_chance=tgt["critChance"], crit_damage=tgt["critDamage"])
+                if not c_res["dodged"]:
+                    c_mit = apply_damage_with_mitigation(attacker, c_res["damage"])
+                    logs.append(f"{tgt['name']} [패링 반격] -> {attacker['name']} {c_mit['hpLost']}!")
+                    if c_mit.get("triggeredUndying"):
+                        logs.append(f"{attacker['name']} [{_undying_tag(attacker)}] 체력 1로 생존!")
         elif tgt.get("reflectTurns", 0) > 0 and tgt.get("reflectPct", 0) > 0 and mit["hpLost"] > 0 and attacker["hp"] > 0:
             reflected = max(1, round(mit["hpLost"] * (tgt["reflectPct"] / 100.0)))
             r_mit = apply_damage_with_mitigation(attacker, reflected)
@@ -1195,9 +1217,13 @@ def _execute_skill(
         actor["parryTurns"] = 1
         actor["parryReducePct"] = skill.get("parryReducePct", 80)
         actor["reflectPct"] = skill.get("reflectPct", 120)
+        actor["reflectIncoming"] = bool(skill.get("reflectIncoming"))
         if skill.get("tauntTurns"):
             actor["tauntTurns"] = skill["tauntTurns"]
-        logs.append(f"{actor['name']} [{skill['name']}] 자세! (피해 {actor['parryReducePct']}% 패링 · {actor['reflectPct']}% 반격)")
+        if actor["reflectIncoming"]:
+            logs.append(f"{actor['name']} [{skill['name']}] 자세! (피해 -{actor['parryReducePct']}% · 공격 {actor['reflectPct']}% 반사)")
+        else:
+            logs.append(f"{actor['name']} [{skill['name']}] 자세! (피해 {actor['parryReducePct']}% 패링 · {actor['reflectPct']}% 반격)")
         return
 
     # 방어 태세 버프
@@ -1540,13 +1566,21 @@ def _execute_human_action(
                 logs.append(f"{target['name']} [{_undying_tag(target)}] 치명적인 피해를 버텨 체력 1로 생존!")
             # PvP 등에서 상대가 패링/카운터/방어반사 중일 경우 반응
             if target.get("parryTurns", 0) > 0 and target.get("reflectPct", 0) > 0 and actor["hp"] > 0:
-                counter_raw = max(1, round(target["physPower"] * (target["reflectPct"] / 100.0)))
-                c_res = resolve_damage(raw_power=counter_raw, target_def=actor["def"], crit_chance=target["critChance"], crit_damage=target["critDamage"])
-                if not c_res["dodged"]:
-                    c_mit = apply_damage_with_mitigation(actor, c_res["damage"])
-                    logs.append(f"{target['name']} [패링 반격] -> {actor['name']} {c_mit['hpLost']}!")
-                    if c_mit.get("triggeredUndying"):
+                if target.get("reflectIncoming"):
+                    pre_mit = int(mit.get("hpLost", 0)) + int(mit.get("absorbedByShield", 0)) + int(mit.get("reducedBySkill", 0))
+                    reflected = max(1, round(pre_mit * (target["reflectPct"] / 100.0)))
+                    r_mit = apply_damage_with_mitigation(actor, reflected)
+                    logs.append(f"{target['name']} [반격] -> {actor['name']} {r_mit['hpLost']} 반사!")
+                    if r_mit.get("triggeredUndying"):
                         logs.append(f"{actor['name']} [{_undying_tag(actor)}] 치명적인 피해를 버텨 체력 1로 생존!")
+                else:
+                    counter_raw = max(1, round(target["physPower"] * (target["reflectPct"] / 100.0)))
+                    c_res = resolve_damage(raw_power=counter_raw, target_def=actor["def"], crit_chance=target["critChance"], crit_damage=target["critDamage"])
+                    if not c_res["dodged"]:
+                        c_mit = apply_damage_with_mitigation(actor, c_res["damage"])
+                        logs.append(f"{target['name']} [패링 반격] -> {actor['name']} {c_mit['hpLost']}!")
+                        if c_mit.get("triggeredUndying"):
+                            logs.append(f"{actor['name']} [{_undying_tag(actor)}] 치명적인 피해를 버텨 체력 1로 생존!")
             elif target.get("reflectTurns", 0) > 0 and target.get("reflectPct", 0) > 0 and mit["hpLost"] > 0 and actor["hp"] > 0:
                 reflected = max(1, round(mit["hpLost"] * (target["reflectPct"] / 100.0)))
                 r_mit = apply_damage_with_mitigation(actor, reflected)
@@ -1694,14 +1728,23 @@ def _execute_enemy(enemy: dict[str, Any], allies: list[dict[str, Any]], logs: li
 
         # 패링 반격 / 카운터 / 반격 각인 (+ 반사 막타 시 히든 전직 판정)
         if target.get("parryTurns", 0) > 0 and target.get("reflectPct", 0) > 0 and enemy["hp"] > 0:
-            counter_raw = max(1, round(target["physPower"] * (target["reflectPct"] / 100.0)))
-            c_res = resolve_damage(raw_power=counter_raw, target_def=enemy["def"], crit_chance=target["critChance"], crit_damage=target["critDamage"])
-            if not c_res["dodged"]:
-                c_mit = apply_damage_with_mitigation(enemy, c_res["damage"])
+            if target.get("reflectIncoming"):
+                pre_mit = int(mit.get("hpLost", 0)) + int(mit.get("absorbedByShield", 0)) + int(mit.get("reducedBySkill", 0))
+                reflected = max(1, round(pre_mit * (target["reflectPct"] / 100.0)))
+                r_mit = apply_damage_with_mitigation(enemy, reflected)
                 enemy["lastDamagedById"] = target["id"]
-                logs.append(f"{target['name']} [패링 반격] -> {enemy['name']} {c_mit['hpLost']}!")
+                logs.append(f"{target['name']} [반격] -> {enemy['name']} {r_mit['hpLost']} 반사!")
                 if enemy["hp"] <= 0:
                     _check_hidden_unlocks_on_kill(target, enemy, None, logs, is_pvp=False)
+            else:
+                counter_raw = max(1, round(target["physPower"] * (target["reflectPct"] / 100.0)))
+                c_res = resolve_damage(raw_power=counter_raw, target_def=enemy["def"], crit_chance=target["critChance"], crit_damage=target["critDamage"])
+                if not c_res["dodged"]:
+                    c_mit = apply_damage_with_mitigation(enemy, c_res["damage"])
+                    enemy["lastDamagedById"] = target["id"]
+                    logs.append(f"{target['name']} [패링 반격] -> {enemy['name']} {c_mit['hpLost']}!")
+                    if enemy["hp"] <= 0:
+                        _check_hidden_unlocks_on_kill(target, enemy, None, logs, is_pvp=False)
         elif target.get("reflectTurns", 0) > 0 and target.get("reflectPct", 0) > 0 and mit["hpLost"] > 0 and enemy["hp"] > 0:
             reflected = max(1, round(mit["hpLost"] * (target["reflectPct"] / 100.0)))
             r_mit = apply_damage_with_mitigation(enemy, reflected)
@@ -1753,7 +1796,7 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
     for a in allies:
         if a.get("isBot") or not a.get("userId") or a["hp"] <= 0:
             continue
-        if session["turn"] == 1 and a.get("firstTurnPriority") and a.get("freezeTurns", 0) <= 0 and a.get("tornSoulTurns", 0) <= 0:
+        if (a.get("alwaysPriority") or (session["turn"] == 1 and a.get("firstTurnPriority"))) and a.get("freezeTurns", 0) <= 0 and a.get("tornSoulTurns", 0) <= 0:
             priority_ids.add(a["id"])
         act = action_by_user.get(a["userId"], "attack")
         if act.startswith("skill_"):
@@ -2048,6 +2091,7 @@ def _tick_unit_end_of_turn(unit: dict[str, Any], logs: list[str]) -> None:
         unit["parryTurns"] -= 1
         unit["parryReducePct"] = 0
         unit["reflectPct"] = 0
+        unit["reflectIncoming"] = False
     if unit.get("guardTurns", 0) > 0:
         unit["guardTurns"] -= 1
     if unit.get("dmgReduceTurns", 0) > 0:
@@ -2199,7 +2243,7 @@ def resolve_pvp_round(session: dict[str, Any]) -> dict[str, Any]:
     for u in (f1, f2):
         if u["hp"] <= 0 or u.get("freezeTurns", 0) > 0 or u.get("tornSoulTurns", 0) > 0:
             continue
-        if session["turn"] == 1 and u.get("firstTurnPriority"):
+        if u.get("alwaysPriority") or (session["turn"] == 1 and u.get("firstTurnPriority")):
             priority_ids.add(u["id"])
         act = actions.get(u["userId"], "attack")
         if act.startswith("skill_"):

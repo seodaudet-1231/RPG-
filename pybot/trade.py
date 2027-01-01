@@ -7,7 +7,7 @@ import uuid
 from typing import Any
 
 from .game_data import get_equipment_by_id
-from .storage import get_player, set_player
+from .storage import get_player_in_slot, set_player
 
 MAX_TRADE_LEVEL_GAP = 10
 TRADE_TIMEOUT_SEC = 10 * 60
@@ -34,6 +34,26 @@ def cancel_trade(trade_id: str) -> None:
     _trades.pop(trade_id, None)
 
 
+def has_active_trade(user_id: str | int) -> bool:
+    _prune_expired()
+    uid = str(user_id)
+    return any(
+        t.get("status") in ("pending", "active") and uid in (t.get("userA"), t.get("userB"))
+        for t in _trades.values()
+    )
+
+
+def get_trade_player(trade: dict[str, Any], user_id: str | int) -> dict[str, Any] | None:
+    uid = str(user_id)
+    if uid == trade.get("userA"):
+        slot = int(trade.get("slotA", 0))
+    elif uid == trade.get("userB"):
+        slot = int(trade.get("slotB", 0))
+    else:
+        return None
+    return get_player_in_slot(uid, slot)
+
+
 def _check_level_gap(p1: dict[str, Any], p2: dict[str, Any]) -> str | None:
     diff = abs(int(p1["level"]) - int(p2["level"]))
     if diff >= MAX_TRADE_LEVEL_GAP:
@@ -56,6 +76,8 @@ def create_trade(sender: dict[str, Any], target: dict[str, Any]) -> tuple[dict[s
         "status": "pending",  # pending -> active -> done
         "userA": uid1,
         "userB": uid2,
+        "slotA": int(sender.get("slotIndex", 0)),
+        "slotB": int(target.get("slotIndex", 0)),
         "nameA": sender["name"],
         "nameB": target["name"],
         "offers": {
@@ -75,8 +97,8 @@ def accept_trade(trade_id: str, user_id: str | int) -> tuple[dict[str, Any] | No
         return None, "만료되었거나 이미 종료된 거래 요청입니다."
     if str(user_id) != trade["userB"]:
         return None, "거래 대상자만 수락할 수 있습니다."
-    p1 = get_player(trade["userA"])
-    p2 = get_player(trade["userB"])
+    p1 = get_trade_player(trade, trade["userA"])
+    p2 = get_trade_player(trade, trade["userB"])
     if not p1 or not p2:
         cancel_trade(trade_id)
         return None, "참여자 캐릭터를 찾을 수 없습니다."
@@ -99,7 +121,7 @@ def adjust_trade_gold(trade: dict[str, Any], user_id: str | int, delta: int) -> 
     uid = str(user_id)
     if uid not in trade["offers"] or trade["status"] != "active":
         return "진행 중인 거래의 참여자가 아닙니다."
-    player = get_player(uid)
+    player = get_trade_player(trade, uid)
     if not player:
         return "캐릭터를 찾을 수 없습니다."
     cur = trade["offers"][uid]["gold"]
@@ -115,7 +137,7 @@ def set_trade_gold(trade: dict[str, Any], user_id: str | int, amount: int) -> st
     uid = str(user_id)
     if uid not in trade["offers"] or trade["status"] != "active":
         return "진행 중인 거래의 참여자가 아닙니다."
-    player = get_player(uid)
+    player = get_trade_player(trade, uid)
     if not player:
         return "캐릭터를 찾을 수 없습니다."
     if amount < 0:
@@ -131,7 +153,7 @@ def add_trade_item(trade: dict[str, Any], user_id: str | int, item_id: str) -> s
     uid = str(user_id)
     if uid not in trade["offers"] or trade["status"] != "active":
         return "진행 중인 거래의 참여자가 아닙니다."
-    player = get_player(uid)
+    player = get_trade_player(trade, uid)
     if not player:
         return "캐릭터를 찾을 수 없습니다."
     item = get_equipment_by_id(item_id)
@@ -182,8 +204,8 @@ def confirm_trade(trade: dict[str, Any], user_id: str | int) -> tuple[bool, str 
     if not (trade["confirmed"][uid_a] and trade["confirmed"][uid_b]):
         return False, None
 
-    p_a = get_player(uid_a)
-    p_b = get_player(uid_b)
+    p_a = get_trade_player(trade, uid_a)
+    p_b = get_trade_player(trade, uid_b)
     if not p_a or not p_b:
         cancel_trade(trade["id"])
         return False, "참여자 캐릭터를 찾을 수 없어 거래가 취소되었습니다."

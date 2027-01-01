@@ -328,6 +328,11 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
         if p_stacks > 0:
             hp_pct += p_stacks * 0.1
             phys_pct += p_stacks * 0.1
+    elif cid == "brawler":
+        if all(not equipped.get(s) for s in EQUIP_SLOTS):
+            phys_pct += 50.0
+            hp_pct += 75.0
+            bonus_cc += 10.0
 
     # 대마도사 / 고행자 등 유리몸·약체 전직 페널티 안전 하한선
     eff_def = max(0, round(total["def"] * (1.0 + def_pct / 100.0)))
@@ -454,6 +459,7 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
     ignore_def_bonus = float(eng["ignoreDefBonusPct"])
     regen_pct = float(eng["regenPct"]) + (6.0 if cid == "saint" else 0.0)
     status_proc_bonus = 0.20 if cid == "shaman" else 0.0
+    unarmed = all(not (player.get("equipped") or {}).get(s) for s in EQUIP_SLOTS)
     unit = {
         "id": f"user_{player['userId']}",
         "userId": str(player["userId"]),
@@ -490,6 +496,8 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
         "ignoreDefBonusPct": ignore_def_bonus,
         "regenPct": regen_pct,
         "firstTurnPriority": bool(eng["firstTurnPriority"]),
+        "alwaysPriority": bool(cid == "brawler" and unarmed),
+        "passiveDmgReducePct": 25.0 if (cid == "brawler" and unarmed) else 0.0,
         "undying": undying,
         "undyingUsed": False,
         "executeBonusPct": float(eng["executeBonusPct"]),
@@ -501,6 +509,7 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
         "combatTurn": 1,
         "seepingPoison": cid == "poison_king",
         "predatorStacks": max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0))),
+        "unarmed": unarmed,
     }
     unit.update(_base_combatant_status())
     if unit["startShieldPct"] > 0:
@@ -636,7 +645,7 @@ def apply_damage_with_mitigation(target: dict[str, Any], incoming_damage: int) -
     reduced_by_skill = 0
 
     # 방어 태세 (40% 경감) / 패링 / 피해감소
-    best_reduce = 0
+    best_reduce = int(target.get("passiveDmgReducePct", 0))
     if target.get("guardTurns", 0) > 0:
         best_reduce = max(best_reduce, 40)
     if target.get("dmgReduceTurns", 0) > 0:
