@@ -111,10 +111,7 @@ def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None
 
     if raw.get("classId") == STARTER_CLASS["id"]:
         if int(raw.get("level", 1)) >= 30:
-            raw["classId"] = MIMIC_CLASS["id"]
-            raw["advancementTier1"] = None
-            raw["advancementTier2"] = None
-            raw["advancementTier3"] = None
+            _promote_raw(raw, MIMIC_CLASS)
             return raw, True
         if int(rec.get("adventurerDeaths", 0)) >= RARE_UNLOCK_REQ["undead_deaths"]:
             _promote_raw(raw, get_class_meta("undead"))

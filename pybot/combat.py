@@ -762,7 +762,7 @@ def _execute_skill(
         target = next((e for e in living if e["id"] == preferred_target_id), None) or (living[0] if living else None)
         if not target:
             return
-        raw_power = max(actor["physPower"], actor["magPower"])
+        raw_power = actor["physPower"] + actor["magPower"]
         atk_down = _get_atk_down_pct(actor)
         target_def_down = _get_def_down_pct(target)
         target_dodge = target["dodgeBonusPct"] if target.get("buffTurns", 0) > 0 else 0

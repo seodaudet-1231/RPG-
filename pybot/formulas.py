@@ -732,10 +732,7 @@ def ensure_rare_promotions(player: dict[str, Any]) -> str | None:
 def ensure_mimic_promotion(player: dict[str, Any]) -> bool:
     """무직(모험가) Lv.30 도달 시 히든 직업 [흉내쟁이]로 승급한다."""
     if player.get("classId") == STARTER_CLASS["id"] and int(player.get("level", 1)) >= 30:
-        player["classId"] = MIMIC_CLASS["id"]
-        player["advancementTier1"] = None
-        player["advancementTier2"] = None
-        player["advancementTier3"] = None
+        _promote_player_record_hidden(player, MIMIC_CLASS)
         return True
     return False
 

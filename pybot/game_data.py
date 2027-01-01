@@ -1288,14 +1288,14 @@ MIMIC_CLASS: dict[str, Any] = {
     "passiveName": "백지",
     "passiveSummary": "때묻지 않은 순수한 영혼, 그 누구든 될 수 있으니.",
     "color": 0xE879F9,
-    "baseStats": {"physAtk": 9, "magAtk": 6, "vit": 10, "def": 8, "agi": 9, "stm": 9},
+    "baseStats": {"physAtk": 9, "magAtk": 9, "vit": 10, "def": 8, "agi": 9, "stm": 9},
     "starterEquipmentIds": {"weapon": "w_wooden_club", "armor": "a_linen_tunic"},
     "skills": [
         {
             "id": "sk_mimic",
             "name": "흉내",
             "description": (
-                "무작위로 초(超)-일격(600%), 초(超)-속사(125%×3~5타), "
+                "물공+마공 합산 기준으로 무작위 초(超)-일격(600%), 초(超)-속사(125%×3~5타), "
                 "초(超)-마나샷(450%+화상/빙결/마비 2턴), 초(超)-성광(체력 60% 회복) 중 하나를 사용한다."
             ),
             "stmCost": 18,
