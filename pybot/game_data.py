@@ -1088,7 +1088,7 @@ EQUIPMENT: list[dict[str, Any]] = [
     },
     {
         "id": "w_abyss_reaper",
-        "name": "심연의 단죄검",
+        "name": "심연의 대검",
         "slot": "weapon",
         "rarity": "신화",
         "levelReq": 30,
@@ -1101,7 +1101,7 @@ EQUIPMENT: list[dict[str, Any]] = [
     },
     {
         "id": "w_abyss_bow",
-        "name": "영야의 흑궁",
+        "name": "심연의 흑궁",
         "slot": "weapon",
         "rarity": "신화",
         "levelReq": 30,
@@ -1114,7 +1114,7 @@ EQUIPMENT: list[dict[str, Any]] = [
     },
     {
         "id": "w_abyss_grimoire",
-        "name": "금단의 심연서",
+        "name": "심연의 마도서",
         "slot": "weapon",
         "rarity": "신화",
         "levelReq": 30,
