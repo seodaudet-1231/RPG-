@@ -48,7 +48,6 @@ from .game_data import (
     MAX_LEVEL,
     MONSTERS,
     PARTY_BOT_NAMES,
-    RARE_CLASSES,
     SLOT_LABELS,
     STARTER_CLASS,
     STAT_KEYS,
@@ -734,17 +733,7 @@ def build_classes_view(player: dict[str, Any], preview_class_id: str | None = No
                 default=(target_id == c["id"]),
             )
         )
-    for rc in RARE_CLASSES:
-        opts.append(
-            discord.SelectOption(
-                label=f"[희귀] {rc['name']} ({rc['role']})"[:100],
-                value=rc["id"],
-                description=f"패시브: {rc['passiveName']}"[:90],
-                default=(target_id == rc["id"]),
-            )
-        )
-
-    embed.set_footer(text=f"히든 직업은 특수 조건 달성 시 전직됩니다. | 1차 전직 Lv.{ADVANCEMENT_LEVELS['tier1']} · 2차 Lv.{ADVANCEMENT_LEVELS['tier2']}")
+    embed.set_footer(text=f"희귀·히든 직업은 특수 조건 달성 시 각성됩니다. | 1차 전직 Lv.{ADVANCEMENT_LEVELS['tier1']} · 2차 Lv.{ADVANCEMENT_LEVELS['tier2']}")
     view = _new_view()
     view.add_item(discord.ui.Select(custom_id=_cid(player["userId"], "preview_class"), placeholder="직업 둘러보기", options=opts[:25], row=0))
     return embed, view

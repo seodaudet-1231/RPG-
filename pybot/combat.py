@@ -517,7 +517,7 @@ def _check_hidden_unlocks_on_kill(
         and actor.get("unarmed")
         and mob_id in ("orc", "orc_chieftain", "orc_warlord")
     ):
-        _promote_hidden(actor, "brawler", "전사로 장비 없이 오크 처치", logs)
+        _promote_hidden(actor, "brawler", "맨손으로 강적 처치", logs)
         return
 
     is_boss = bool(mob and mob.get("isBoss"))
