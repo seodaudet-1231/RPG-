@@ -89,11 +89,16 @@ def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None
         "berserkerKills",
         "berserkerPvpWinStreak",
         "predatorStacks",
+        "brawlerStacks",
+        "brawlerUnarmedKills",
         "adventurerDeaths",
     ):
         if key not in rec:
             rec[key] = 0
             changed = True
+    if int(rec.get("brawlerStacks", 0)) > 0 and int(rec.get("brawlerUnarmedKills", 0)) == 0:
+        rec["brawlerUnarmedKills"] = min(200, int(rec["brawlerStacks"])) * 5
+        changed = True
 
     if raw.get("classId") in _REMOVED_RARE_CLASS_IDS:
         raw["classId"] = STARTER_CLASS["id"]

@@ -330,9 +330,13 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
             phys_pct += p_stacks * 0.1
     elif cid == "brawler":
         if all(not equipped.get(s) for s in EQUIP_SLOTS):
-            phys_pct += 50.0
-            hp_pct += 75.0
+            b_stacks = min(200, max(0, int((player.get("statsRecord") or {}).get("brawlerStacks", 0))))
+            lv = max(1, int(player["level"]))
+            phys_pct += 50.0 + b_stacks * 0.3
+            hp_pct += 75.0 + b_stacks * 0.25
             bonus_cc += 10.0
+            total["def"] += lv * 5 + b_stacks
+            flat_phys += lv * 2
 
     # 대마도사 / 고행자 등 유리몸·약체 전직 페널티 안전 하한선
     eff_def = max(0, round(total["def"] * (1.0 + def_pct / 100.0)))
@@ -401,6 +405,8 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
             "berserkerKills": 0,
             "berserkerPvpWinStreak": 0,
             "predatorStacks": 0,
+            "brawlerStacks": 0,
+            "brawlerUnarmedKills": 0,
             "adventurerDeaths": 0,
         },
     }
@@ -509,6 +515,7 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
         "combatTurn": 1,
         "seepingPoison": cid == "poison_king",
         "predatorStacks": max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0))),
+        "brawlerStacks": min(200, max(0, int((player.get("statsRecord") or {}).get("brawlerStacks", 0)))),
         "unarmed": unarmed,
     }
     unit.update(_base_combatant_status())

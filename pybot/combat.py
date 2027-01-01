@@ -1967,6 +1967,20 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
                 if nxt_st > prev_st:
                     logs.append(f"{tp['name']} [끝없는 포식] 포식 스택 +{nxt_st - prev_st} (현재 {nxt_st} · 물공/체력 +{round(nxt_st * 0.1, 1):g}%)")
 
+            # 무투가는 맨손 5마리 처치 시 단련 스택 +1 (최대 200)
+            if tp["classId"] == "brawler" and combatant and combatant.get("unarmed"):
+                prev_bt = min(200, max(0, int(rec.get("brawlerStacks", 0))))
+                prev_k = max(prev_bt * 5, int(rec.get("brawlerUnarmedKills", 0)))
+                nxt_k = prev_k + kill_cnt
+                nxt_bt = min(200, nxt_k // 5)
+                rec["brawlerUnarmedKills"] = nxt_k
+                rec["brawlerStacks"] = nxt_bt
+                combatant["brawlerStacks"] = nxt_bt
+                if nxt_bt > prev_bt:
+                    logs.append(f"{tp['name']} [단련] 단련 스택 +{nxt_bt - prev_bt} (현재 {nxt_bt}/200 · 물공 +{round(nxt_bt * 0.3, 1):g}% / 체력 +{round(nxt_bt * 0.25, 1):g}% / 방어 +{nxt_bt})")
+                elif nxt_bt < 200:
+                    logs.append(f"{tp['name']} [단련] 수련 진행 ({nxt_k % 5}/5 · 현재 {nxt_bt}/200)")
+
             # 고행자 파티 승리 시 신성의 대리인 처치 보상으로도 성자 해금
             if (
                 any(e.get("monsterId") == "divine_emissary" for e in enemies)

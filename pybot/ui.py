@@ -238,6 +238,16 @@ def build_status_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
             value=f"**{p_stacks}** (상한 없음)\n└ 물공/최대 체력 **+{bonus_pct:g}%**",
             inline=False,
         )
+    elif player.get("classId") == "brawler":
+        rec = player.get("statsRecord") or {}
+        b_stacks = min(200, max(0, int(rec.get("brawlerStacks", 0))))
+        b_kills = max(b_stacks * 5, int(rec.get("brawlerUnarmedKills", 0)))
+        prog = f" · 다음 스택 {b_kills % 5}/5" if b_stacks < 200 else " · 최대 도달"
+        embed.add_field(
+            name="단련 스택 (단련)",
+            value=f"**{b_stacks}/200** (맨손 5마리 처치 시 +1{prog})\n└ 물공 **+{round(b_stacks * 0.3, 1):g}%** · 체력 **+{round(b_stacks * 0.25, 1):g}%** · 방어 **+{b_stacks}**",
+            inline=False,
+        )
 
     embed.set_footer(text=f"상한 Lv.{CURRENT_LEVEL_CAP}/{MAX_LEVEL} · 각인 Lv.{ENGRAVING_LEVEL_STEP}마다 해금")
     return embed, None
@@ -797,9 +807,16 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
         )
     elif is_rare_class(player["classId"]):
         sk_names = " · ".join(f"[{s['name']}]" for s in cls["skills"])
+        extra = ""
+        if player["classId"] == "brawler":
+            rec = player.get("statsRecord") or {}
+            b_stacks = min(200, max(0, int(rec.get("brawlerStacks", 0))))
+            b_kills = max(b_stacks * 5, int(rec.get("brawlerUnarmedKills", 0)))
+            prog = f" · 다음 {b_kills % 5}/5" if b_stacks < 200 else ""
+            extra = f"\n현재 단련 스택: **{b_stacks}/200**{prog} (물공 +{round(b_stacks * 0.3, 1):g}% · 체력 +{round(b_stacks * 0.25, 1):g}% · 방어 +{b_stacks})"
         embed.add_field(
             name=f"[희귀] {cls['name']} (패시브: {cls['passiveName']})",
-            value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*\n고유 스킬: **{sk_names}**\n\n*추가 전직 없음 (희귀 직업)*",
+            value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*{extra}\n고유 스킬: **{sk_names}**\n\n*추가 전직 없음 (희귀 직업)*",
             inline=False,
         )
     elif cls.get("advancements"):
