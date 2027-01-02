@@ -30,6 +30,7 @@ from .game_data import (
     STAT_RESET_COST_PER_LEVEL,
     STARTER_CLASS,
     find_advancement_node,
+    get_all_classes,
     get_class_meta,
     get_engraving_by_id,
     get_equipment_by_id,
@@ -719,6 +720,23 @@ def _promote_player_record_hidden(player: dict[str, Any], new_meta: dict[str, An
     player["advancementTier2"] = None
     player["advancementTier3"] = None
     player["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
+
+
+def admin_set_player_class(player: dict[str, Any], class_id: str) -> tuple[bool, str, str]:
+    """관리자용 강제 직업 변경 (기본·1차·희귀 직업만 허용, 히든 불가)."""
+    valid_map = {c["id"]: c for c in get_all_classes()}
+    new_meta = valid_map.get(class_id)
+    if not new_meta:
+        return False, "", "존재하지 않는 직업 ID입니다."
+    if is_hidden_class(class_id):
+        return False, "", "히든 직업은 `/직업변경`으로 부여할 수 없습니다. (기본·1차·희귀 직업만 가능)"
+    old_meta = get_class_meta(player.get("classId"))
+    old_name = old_meta["name"]
+    _promote_player_record_hidden(player, new_meta)
+    d = compute_derived_stats(player)
+    player["hp"] = d["maxHp"]
+    player["stm"] = d["maxStm"]
+    return True, old_name, new_meta["name"]
 
 
 def _can_promote_to_hidden(player: dict[str, Any]) -> bool:

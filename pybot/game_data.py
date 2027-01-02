@@ -1251,13 +1251,13 @@ STARTER_CLASS: dict[str, Any] = {
         {
             "id": "sk_adv_swing",
             "name": "휘두르기",
-            "description": "무기를 크게 휘둘러 모든 적에게 85% 물리 피해를 입힌다.",
+            "description": "무기를 크게 휘둘러 모든 적에게 115% 물리 피해를 입힌다.",
             "stmCost": 10,
             "cooldown": 0,
             "kind": "attack",
             "damageType": "physical",
             "targetType": "all_enemies",
-            "multiplier": 0.85,
+            "multiplier": 1.15,
             "hits": 1,
             "scalingStat": "physAtk",
             "unlockLevel": 1,
@@ -1732,7 +1732,7 @@ BRAWLER_CLASS: dict[str, Any] = {
     ],
 }
 
-# ── 희귀 직업: 해적 (전사/궁수로 50,000 G 이상 보유 상태에서 고블린 처치 시 각성) ──
+# ── 희귀 직업: 해적 (전사/궁수로 12,500 G 이상 보유 상태에서 고블린 처치 시 각성) ──
 PIRATE_CLASS: dict[str, Any] = {
     "id": "pirate",
     "name": "해적",
@@ -3433,6 +3433,12 @@ _CLASS_BY_ID: dict[str, dict[str, Any]] = {
     **{c["id"]: c for c in RARE_CLASSES},
     **{c["id"]: c for c in CLASSES},
 }
+
+
+def get_all_classes() -> list[dict[str, Any]]:
+    return list(_CLASS_BY_ID.values())
+
+
 _ADV_NODE_BY_KEY: dict[tuple[str, str, str], dict[str, Any]] = {
     (c["id"], tier_key, n["id"]): n
     for c in CLASSES

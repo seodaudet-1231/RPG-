@@ -39,6 +39,7 @@ from .combat import (
     submit_pvp_action,
 )
 from .formulas import (
+    admin_set_player_class,
     attempt_enhance_slot,
     can_equip_item,
     compute_derived_stats,
@@ -63,7 +64,9 @@ from .game_data import (
     STARTER_CLASS,
     find_advancement_node,
     format_item_name,
+    get_all_classes,
     get_class_meta,
+    get_class_rarity,
     get_consumable_by_id,
     get_engraving_by_id,
     get_equipment_by_id,
@@ -1409,3 +1412,66 @@ class FantasyRpgBot(discord.Client):
                 return
             embed, view = build_trade_invite_view(trade)
             await interaction.response.send_message(content=f"{상대.mention}", **_send_kwargs(embed, view))
+
+        _rarity_tags = {"rare": "[희귀] "}
+        _class_choices = [
+            app_commands.Choice(
+                name=f"{_rarity_tags.get(get_class_rarity(c['id']), '')}{c['name']}",
+                value=c["id"],
+            )
+            for c in get_all_classes()
+            if not is_hidden_class(c["id"])
+        ]
+
+        @self.tree.command(name="직업변경", description="[관리자] 대상 유저의 직업 변경 (기본·1차·희귀)")
+        @app_commands.default_permissions(administrator=True)
+        @app_commands.describe(유저="직업을 바꿀 대상 유저", 직업="변경할 직업", 슬롯="변경할 캐릭터 슬롯 (미입력 시 현재 활성 슬롯)")
+        @app_commands.choices(직업=_class_choices)
+        async def cmd_admin_set_class(
+            interaction: discord.Interaction,
+            유저: discord.Member,
+            직업: str,
+            슬롯: app_commands.Range[int, 1, MAX_CHARACTER_SLOTS] | None = None,
+        ) -> None:
+            admin_ids = {
+                x.strip()
+                for x in os.environ.get("DISCORD_ADMIN_IDS", "").split(",")
+                if x.strip()
+            }
+            is_guild_admin = bool(
+                interaction.guild is not None
+                and isinstance(interaction.user, discord.Member)
+                and interaction.user.guild_permissions.administrator
+            )
+            if not is_guild_admin and str(interaction.user.id) not in admin_ids:
+                await interaction.response.send_message("관리자만 사용할 수 있는 명령어입니다.", ephemeral=True)
+                return
+            if 유저.bot:
+                await interaction.response.send_message("봇의 직업은 변경할 수 없습니다.", ephemeral=True)
+                return
+            if 슬롯 is not None:
+                slot_idx = int(슬롯) - 1
+                target = get_player_in_slot(유저.id, slot_idx)
+            else:
+                target = get_player(유저.id)
+                slot_idx = int(target.get("slotIndex", 0)) if target else 0
+            if not target:
+                slot_label = f"{슬롯}번 슬롯에 " if 슬롯 is not None else ""
+                await interaction.response.send_message(
+                    f"{유저.display_name}님의 {slot_label}캐릭터가 없습니다.",
+                    ephemeral=True,
+                )
+                return
+            active_combat = get_active_combat(유저.id)
+            if active_combat and int(target.get("slotIndex", 0)) == int((get_player(유저.id) or {}).get("slotIndex", -1)):
+                await interaction.response.send_message("대상 유저가 전투 중이라 직업을 변경할 수 없습니다.", ephemeral=True)
+                return
+            ok, old_name, new_name = admin_set_player_class(target, 직업)
+            if not ok:
+                await interaction.response.send_message(new_name, ephemeral=True)
+                return
+            set_player_in_slot(유저.id, slot_idx, target)
+            await interaction.response.send_message(
+                f"관리자 권한으로 **{유저.display_name}** (슬롯 {slot_idx + 1})의 직업을 **{old_name} → {new_name}**(으)로 변경했습니다.",
+                ephemeral=True,
+            )

@@ -2162,7 +2162,7 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
                 _promote_hidden(combatant, "saint", "신성의 대리인 처치", logs)
                 tp = get_player(uid) or tp
 
-            # 희귀 직업 해금 판정: 전사/궁수로 50,000 G 이상 보유 상태에서 고블린 처치 시 해적 각성 (히든 1개 제한 무관)
+            # 희귀 직업 해금 판정: 전사/궁수로 12,500 G 이상 보유 상태에서 고블린 처치 시 해적 각성 (히든 1개 제한 무관)
             if combatant and not combatant.get("promotedTo"):
                 defeated_goblin = any(e.get("monsterId") == "goblin" for e in enemies)
                 if not defeated_goblin and session["mode"] == "dungeon":
@@ -2172,7 +2172,7 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
                         for wave in d_def.get("stages", [])
                         for mid in wave
                     )
-                if tp["classId"] in ("warrior", "archer") and defeated_goblin and int(tp.get("gold", 0)) >= 50000:
+                if tp["classId"] in ("warrior", "archer") and defeated_goblin and int(tp.get("gold", 0)) >= 12500:
                     _promote_hidden(combatant, "pirate", "탐욕의 보물 수집", logs)
                     tp = get_player(uid) or tp
 
