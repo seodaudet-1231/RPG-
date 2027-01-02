@@ -7,21 +7,25 @@ import os
 import shutil
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from .game_data import (
     EQUIP_SLOTS,
+    HIDDEN_CLASS_IDS,
+    HIDDEN_UNLOCK_REQ,
     MAX_CHARACTER_SLOTS,
     MIMIC_CLASS,
     POISON_KING_CLASS,
     PREDATOR_CLASS,
-    HIDDEN_UNLOCK_REQ,
     RARE_UNLOCK_REQ,
     START_STAT_POINTS,
     STAT_POINTS_PER_LEVEL,
     STARTER_CLASS,
     get_class_meta,
+    make_item_ref,
+    split_item_ref,
 )
 
 _REMOVED_RARE_CLASS_IDS = {"rune_knight", "windrunner", "chronomancer", "bard"}
@@ -29,6 +33,9 @@ _REMOVED_RARE_CLASS_IDS = {"rune_knight", "windrunner", "chronomancer", "bard"}
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PLAYERS_FILE = DATA_DIR / "players.json"
 BACKUP_FILE = DATA_DIR / "players.bak.json"
+KST = timezone(timedelta(hours=9))
+SCHEDULED_RESET_AT = datetime(2027, 1, 3, 0, 0, 0, tzinfo=KST)
+RESET_MARKER_FILE = DATA_DIR / ".reset_20270103_0000_kst"
 
 _lock = threading.RLock()
 _accounts: dict[str, dict[str, Any]] = {}
@@ -51,21 +58,17 @@ def _promote_raw(raw: dict[str, Any], new_meta: dict[str, Any]) -> None:
     raw["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
 
 
-def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None, bool]:
+def _normalize_player(
+    raw: dict[str, Any] | None,
+    *,
+    allow_hidden_promotion: bool = True,
+) -> tuple[dict[str, Any] | None, bool]:
     if not raw:
         return None, False
     changed = False
     if not isinstance(raw.get("materials"), dict):
         raw["materials"] = {}
         changed = True
-    if not isinstance(raw.get("enhanceLevels"), dict):
-        raw["enhanceLevels"] = {s: 0 for s in EQUIP_SLOTS}
-        changed = True
-    else:
-        for s in EQUIP_SLOTS:
-            if s not in raw["enhanceLevels"]:
-                raw["enhanceLevels"][s] = 0
-                changed = True
     if not isinstance(raw.get("equipped"), dict):
         raw["equipped"] = {s: None for s in EQUIP_SLOTS}
         changed = True
@@ -74,6 +77,16 @@ def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None
             if s not in raw["equipped"]:
                 raw["equipped"][s] = None
                 changed = True
+    legacy_enh = raw.pop("enhanceLevels", None)
+    if isinstance(legacy_enh, dict):
+        for s in EQUIP_SLOTS:
+            cur_ref = raw["equipped"].get(s)
+            enh_lv = int(legacy_enh.get(s, 0) or 0)
+            if cur_ref and enh_lv > 0:
+                base_id, existing_lv = split_item_ref(cur_ref)
+                if base_id and existing_lv == 0:
+                    raw["equipped"][s] = make_item_ref(base_id, enh_lv)
+        changed = True
     rec = raw.get("statsRecord")
     if not isinstance(rec, dict):
         rec = {}
@@ -109,37 +122,42 @@ def _normalize_player(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None
         raw["advancementTier3"] = None
         changed = True
 
-    if raw.get("classId") == STARTER_CLASS["id"]:
-        if int(raw.get("level", 1)) >= 30:
-            _promote_raw(raw, MIMIC_CLASS)
+    if allow_hidden_promotion and raw.get("classId") not in HIDDEN_CLASS_IDS:
+        if raw.get("classId") == STARTER_CLASS["id"]:
+            if int(raw.get("level", 1)) >= 30:
+                _promote_raw(raw, MIMIC_CLASS)
+                return raw, True
+            if int(rec.get("adventurerDeaths", 0)) >= RARE_UNLOCK_REQ["undead_deaths"]:
+                _promote_raw(raw, get_class_meta("undead"))
+                return raw, True
+        if (
+            raw.get("classId") == "archer"
+            and raw.get("advancementTier2") == "arc_t2_hunter"
+            and int(rec.get("hunterPoisonCount", 0)) >= 100
+        ):
+            _promote_raw(raw, POISON_KING_CLASS)
             return raw, True
-        if int(rec.get("adventurerDeaths", 0)) >= RARE_UNLOCK_REQ["undead_deaths"]:
-            _promote_raw(raw, get_class_meta("undead"))
+        if (
+            raw.get("classId") == "warrior"
+            and raw.get("advancementTier2") == "war_t2_berserker"
+            and int(rec.get("berserkerPvpWinStreak", 0)) >= HIDDEN_UNLOCK_REQ["predator_pvp_streak"]
+        ):
+            _promote_raw(raw, PREDATOR_CLASS)
             return raw, True
-    if (
-        raw.get("classId") == "archer"
-        and raw.get("advancementTier2") == "arc_t2_hunter"
-        and int(rec.get("hunterPoisonCount", 0)) >= 100
-    ):
-        _promote_raw(raw, POISON_KING_CLASS)
-        return raw, True
-    if (
-        raw.get("classId") == "warrior"
-        and raw.get("advancementTier2") == "war_t2_berserker"
-        and int(rec.get("berserkerPvpWinStreak", 0)) >= HIDDEN_UNLOCK_REQ["predator_pvp_streak"]
-    ):
-        _promote_raw(raw, PREDATOR_CLASS)
-        return raw, True
     return raw, changed
 
 
 def _normalize_account(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-    # 구버전 단일 캐릭터 JSON 자동 마이그레이션
+    # 구버전 단일 캐릭터 JSON 자동 마이그레이션 + 계정당 히든 직업 1개 제한
     changed = False
     if "slots" in raw and isinstance(raw["slots"], list):
+        raw_slots = [raw["slots"][i] if i < len(raw["slots"]) else None for i in range(MAX_CHARACTER_SLOTS)]
+        has_hidden = any(isinstance(s, dict) and s.get("classId") in HIDDEN_CLASS_IDS for s in raw_slots)
         slots: list[dict[str, Any] | None] = []
-        for i in range(MAX_CHARACTER_SLOTS):
-            item, did_change = _normalize_player(raw["slots"][i] if i < len(raw["slots"]) else None)
+        for s in raw_slots:
+            item, did_change = _normalize_player(s, allow_hidden_promotion=(not has_hidden))
+            if item and item.get("classId") in HIDDEN_CLASS_IDS:
+                has_hidden = True
             slots.append(item)
             if did_change:
                 changed = True
@@ -147,7 +165,7 @@ def _normalize_account(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         if active not in (0, 1):
             active = 0
         return {"activeSlot": active, "slots": slots}, changed
-    item, did_change = _normalize_player(raw)
+    item, did_change = _normalize_player(raw, allow_hidden_promotion=True)
     return {"activeSlot": 0, "slots": [item, None]}, True if did_change else False
 
 
@@ -193,11 +211,60 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     _fsync_write_text(path, serialized)
 
 
+def reset_all_data() -> None:
+    """저장된 모든 유저 데이터·백업·손상 사본을 초기화한다."""
+    global _accounts, _load_failed
+    with _lock:
+        _ensure_dir()
+        _accounts = {}
+        _load_failed = False
+        for target in (PLAYERS_FILE, BACKUP_FILE):
+            if target.exists():
+                target.unlink(missing_ok=True)
+        for corrupt in DATA_DIR.glob("players.corrupt.*.json"):
+            corrupt.unlink(missing_ok=True)
+        _fsync_write_text(PLAYERS_FILE, "{}")
+        _fsync_write_text(RESET_MARKER_FILE, str(int(time.time())))
+
+
+def get_scheduled_reset_delay(*, now: datetime | None = None) -> float | None:
+    """예정된 초기화까지 남은 초를 반환한다. 이미 완료됐다면 None."""
+    if RESET_MARKER_FILE.is_file():
+        return None
+    current = now if now is not None else datetime.now(KST)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=KST)
+    return max(0.0, (SCHEDULED_RESET_AT - current).total_seconds())
+
+
+def run_scheduled_reset_if_due(*, now: datetime | None = None) -> bool:
+    """예정 시각(2027-01-03 00:00 KST)이 도래했고 미실행 상태면 전체 초기화를 수행한다."""
+    with _lock:
+        if RESET_MARKER_FILE.is_file():
+            return False
+        current = now if now is not None else datetime.now(KST)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=KST)
+        if current < SCHEDULED_RESET_AT:
+            return False
+        reset_all_data()
+        return True
+
+
 def load_data() -> None:
     global _accounts, _load_failed
     with _lock:
         _ensure_dir()
         _load_failed = False
+        if run_scheduled_reset_if_due():
+            print(
+                f"[저장소] 예정된 자정 초기화({SCHEDULED_RESET_AT.strftime('%Y-%m-%d %H:%M:%S KST')})에 따라 모든 유저 데이터를 초기화했습니다."
+            )
+            return
+        if not RESET_MARKER_FILE.is_file():
+            print(
+                f"[저장소] 예정된 전체 초기화 시각: {SCHEDULED_RESET_AT.strftime('%Y-%m-%d %H:%M:%S KST')}"
+            )
         if PLAYERS_FILE.is_file():
             try:
                 accounts, migrated = _read_accounts_file(PLAYERS_FILE)
@@ -330,6 +397,20 @@ def delete_player_in_slot(user_id: str | int, slot_index: int) -> dict[str, Any]
             acc["activeSlot"] = other if acc["slots"][other] is not None else 0
         save_players()
         return deleted
+
+
+def account_has_hidden_class(user_id: str | int, *, exclude_slot: int | None = None) -> bool:
+    """계정 내(exclude_slot 제외) 이미 히든 직업을 보유한 슬롯이 있는지 확인한다."""
+    with _lock:
+        acc = _accounts.get(str(user_id))
+        if not acc:
+            return False
+        for idx, slot_player in enumerate(acc.get("slots") or []):
+            if exclude_slot is not None and idx == exclude_slot:
+                continue
+            if slot_player and slot_player.get("classId") in HIDDEN_CLASS_IDS:
+                return True
+        return False
 
 
 def get_all_players() -> list[dict[str, Any]]:

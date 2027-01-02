@@ -39,6 +39,8 @@ from .game_data import (
     get_recipe_by_id,
     is_hidden_class,
     is_rare_class,
+    make_item_ref,
+    split_item_ref,
 )
 
 
@@ -252,13 +254,13 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
     bonus_cd = 0.0
 
     equipped = player.get("equipped") or {}
-    enh_levels = player.get("enhanceLevels") or {}
     for slot in EQUIP_SLOTS:
-        item = get_equipment_by_id(equipped.get(slot))
+        item_ref = equipped.get(slot)
+        item = get_equipment_by_id(item_ref)
         if not item:
             continue
         b = item.get("bonuses") or {}
-        enh_lv = max(0, min(MAX_ENHANCE_LEVEL, int(enh_levels.get(slot, 0))))
+        _, enh_lv = split_item_ref(item_ref)
         scale = 1.0 + (enh_lv * ENHANCE_LEVEL_PCT_PER_STEP) / 100.0
         total["physAtk"] += round(b.get("physAtk", 0) * scale)
         total["magAtk"] += round(b.get("magAtk", 0) * scale)
@@ -337,6 +339,9 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
             bonus_cc += 10.0
             total["def"] += lv * 5 + b_stacks
             flat_phys += lv * 2
+    elif cid == "pirate":
+        phys_pct += 15.0
+        hp_pct += 15.0
 
     # 대마도사 / 고행자 등 유리몸·약체 전직 페널티 안전 하한선
     eff_def = max(0, round(total["def"] * (1.0 + def_pct / 100.0)))
@@ -389,7 +394,6 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
             "pot_hp_mid": 0,
         },
         "materials": {},
-        "enhanceLevels": {s: 0 for s in EQUIP_SLOTS},
         "engravings": [],
         "advancementTier1": None,
         "advancementTier2": None,
@@ -444,10 +448,12 @@ def _base_combatant_status() -> dict[str, Any]:
         "poisonPct": 0.0,
         "poisonStacks": 0,
         "burnTurns": 0,
+        "bleedTurns": 0,
         "freezeTurns": 0,
         "paralyzeTurns": 0,
         "tornSoulTurns": 0,
         "nextAtkModPct": 0,
+        "goldBonusPct": 0.0,
         "cooldowns": {},
     }
 
@@ -462,8 +468,8 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
     stm_cost_reduce = float(eng["stmCostReducePct"])
     lifesteal_bonus = float(eng["lifestealBonusPct"]) + (12.0 if cid == "undead" else 0.0)
     undying = bool(eng["undying"]) or (cid == "undead")
-    ignore_def_bonus = float(eng["ignoreDefBonusPct"])
-    regen_pct = float(eng["regenPct"]) + (6.0 if cid == "saint" else 0.0)
+    ignore_def_bonus = float(eng["ignoreDefBonusPct"]) + (10.0 if cid == "pirate" else 0.0)
+    regen_pct = float(eng["regenPct"]) + (6.0 if cid == "saint" else 0.0) + (4.0 if cid == "pirate" else 0.0)
     status_proc_bonus = 0.20 if cid == "shaman" else 0.0
     unarmed = all(not (player.get("equipped") or {}).get(s) for s in EQUIP_SLOTS)
     unit = {
@@ -519,6 +525,7 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
         "unarmed": unarmed,
     }
     unit.update(_base_combatant_status())
+    unit["goldBonusPct"] = 30.0 if cid == "pirate" else 0.0
     if unit["startShieldPct"] > 0:
         unit["shield"] = max(1, round(d["maxHp"] * (unit["startShieldPct"] / 100.0)))
     return unit
@@ -590,8 +597,8 @@ def resolve_turn_order(allies: list[dict[str, Any]], enemies: list[dict[str, Any
     units = [u for u in [*allies, *enemies] if u["hp"] > 0]
     units.sort(
         key=lambda u: (
-            1 if (u.get("freezeTurns", 0) > 0 or u.get("tornSoulTurns", 0) > 0) else 0,
-            0 if (u["id"] in p_ids and u.get("freezeTurns", 0) <= 0 and u.get("tornSoulTurns", 0) <= 0) else 1,
+            1 if (u.get("freezeTurns", 0) > 0 or u.get("tornSoulTurns", 0) > 0 or u.get("bleedTurns", 0) > 0) else 0,
+            0 if (u["id"] in p_ids and u.get("freezeTurns", 0) <= 0 and u.get("tornSoulTurns", 0) <= 0 and u.get("bleedTurns", 0) <= 0) else 1,
             -u["agi"],
             0 if u["isPlayer"] else 1,
             u["id"],
@@ -714,9 +721,23 @@ def _promote_player_record_hidden(player: dict[str, Any], new_meta: dict[str, An
     player["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
 
 
+def _can_promote_to_hidden(player: dict[str, Any]) -> bool:
+    """계정당 히든 직업은 1개만 보유할 수 있다."""
+    if player.get("classId") in HIDDEN_CLASS_IDS:
+        return False
+    uid = player.get("userId")
+    if not uid:
+        return True
+    from .storage import account_has_hidden_class
+    slot_idx = int(player.get("slotIndex", 0))
+    return not account_has_hidden_class(uid, exclude_slot=slot_idx)
+
+
 def ensure_rare_promotions(player: dict[str, Any]) -> str | None:
-    """모험가(0차) 특수 행동 조건을 달성했으면 희귀 직업으로 자동 각성하고 직업명을 반환한다."""
+    """모험가(0차) 특수 행동 조건을 달성했으면 히든 직업 [망자]로 자동 각성하고 직업명을 반환한다."""
     if player.get("classId") != STARTER_CLASS["id"]:
+        return None
+    if not _can_promote_to_hidden(player):
         return None
     rec = player.get("statsRecord") or {}
     if int(rec.get("adventurerDeaths", 0)) < RARE_UNLOCK_REQ["undead_deaths"]:
@@ -732,6 +753,8 @@ def ensure_rare_promotions(player: dict[str, Any]) -> str | None:
 def ensure_mimic_promotion(player: dict[str, Any]) -> bool:
     """무직(모험가) Lv.30 도달 시 히든 직업 [흉내쟁이]로 승급한다."""
     if player.get("classId") == STARTER_CLASS["id"] and int(player.get("level", 1)) >= 30:
+        if not _can_promote_to_hidden(player):
+            return False
         _promote_player_record_hidden(player, MIMIC_CLASS)
         return True
     return False
@@ -739,6 +762,8 @@ def ensure_mimic_promotion(player: dict[str, Any]) -> bool:
 
 def ensure_hidden_promotions(player: dict[str, Any]) -> bool:
     """누적 조건이 이미 충족된 히든/희귀 전직을 즉시 반영한다."""
+    if not _can_promote_to_hidden(player):
+        return False
     if ensure_mimic_promotion(player):
         return True
     if ensure_rare_promotions(player):
@@ -818,10 +843,12 @@ def bar(current: int, maximum: int, length: int = 10) -> str:
     return "█" * filled + "░" * (length - filled)
 
 
-def format_equip_bonuses(item: dict[str, Any] | None) -> str:
+def format_equip_bonuses(item: dict[str, Any] | None, enh_level: int = 0) -> str:
     if not item or not item.get("bonuses"):
         return "-"
     b = item["bonuses"]
+    scale = 1.0 + (enh_level * ENHANCE_LEVEL_PCT_PER_STEP) / 100.0
+    fb = (ENHANCE_SLOT_FLAT_BONUS.get(item.get("slot", "")) or {}) if enh_level > 0 else {}
     parts = []
     for k, label in (
         ("physAtk", "물공"),
@@ -833,14 +860,20 @@ def format_equip_bonuses(item: dict[str, Any] | None) -> str:
         ("flatPhysPower", "물리피해"),
         ("flatMagPower", "마법피해"),
     ):
-        val = b.get(k)
+        base_val = b.get(k, 0)
+        flat_val = fb.get(k, 0) * enh_level if enh_level > 0 else 0
+        val = (round(base_val * scale) if base_val else 0) + flat_val
         if val:
             parts.append(f"{label} {val:+d}")
     return " · ".join(parts) or "-"
 
 
 def get_slot_enhance_level(player: dict[str, Any], slot: str) -> int:
-    return max(0, min(MAX_ENHANCE_LEVEL, int((player.get("enhanceLevels") or {}).get(slot, 0))))
+    item_ref = (player.get("equipped") or {}).get(slot)
+    if not item_ref:
+        return 0
+    _, lv = split_item_ref(item_ref)
+    return lv
 
 
 def get_enhance_flat_label(slot: str, level: int) -> str:
@@ -906,12 +939,14 @@ def attempt_enhance_slot(player: dict[str, Any], slot: str) -> tuple[bool, str, 
     """(시도 성공 여부(실행됐는지), 결과 코드(success/keep/down/error), 메시지)."""
     if slot not in EQUIP_SLOTS:
         return False, "error", "올바르지 않은 장비 부위입니다."
-    if not (player.get("equipped") or {}).get(slot):
+    equipped = player.setdefault("equipped", {s: None for s in EQUIP_SLOTS})
+    cur_ref = equipped.get(slot)
+    base_id, cur = split_item_ref(cur_ref)
+    item = get_equipment_by_id(base_id)
+    if not base_id or not item:
         return False, "error", "해당 부위에 착용 중인 장비가 없습니다."
-    enh = player.setdefault("enhanceLevels", {s: 0 for s in EQUIP_SLOTS})
-    cur = max(0, min(MAX_ENHANCE_LEVEL, int(enh.get(slot, 0))))
     if cur >= MAX_ENHANCE_LEVEL:
-        return False, "error", f"이미 최대 강화(+{MAX_ENHANCE_LEVEL})입니다."
+        return False, "error", f"**{item['name']}**은(는) 이미 최대 강화(+{MAX_ENHANCE_LEVEL})입니다."
     cfg = ENHANCE_TABLE.get(cur + 1)
     if not cfg:
         return False, "error", "강화 정보를 찾을 수 없습니다."
@@ -937,17 +972,17 @@ def attempt_enhance_slot(player: dict[str, Any], slot: str) -> tuple[bool, str, 
 
     rolled = random.random() * 100.0
     if rolled < float(cfg["successPct"]):
-        enh[slot] = cur + 1
+        equipped[slot] = make_item_ref(base_id, cur + 1)
         d = compute_derived_stats(player)
         player["hp"] = min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"]))))
         player["stm"] = min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"]))))
-        return True, "success", f"강화 성공! **+{cur} → +{cur + 1}**"
+        return True, "success", f"**{item['name']}** 강화 성공! **+{cur} → +{cur + 1}**"
 
     if cfg.get("downgradeOnFail") and cur > 0:
-        enh[slot] = cur - 1
+        equipped[slot] = make_item_ref(base_id, cur - 1)
         d = compute_derived_stats(player)
         player["hp"] = min(d["maxHp"], max(1, int(player.get("hp", d["maxHp"]))))
         player["stm"] = min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"]))))
-        return True, "down", f"강화 실패... **+{cur} → +{cur - 1}** (1단계 하락)"
+        return True, "down", f"**{item['name']}** 강화 실패... **+{cur} → +{cur - 1}** (1단계 하락)"
 
-    return True, "keep", f"강화 실패... **+{cur}** 유지"
+    return True, "keep", f"**{item['name']}** 강화 실패... **+{cur}** 유지"

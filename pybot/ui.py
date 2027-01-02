@@ -52,6 +52,7 @@ from .game_data import (
     STARTER_CLASS,
     STAT_KEYS,
     STAT_META,
+    format_item_name,
     get_class_meta,
     get_class_rarity,
     get_dungeon_by_id,
@@ -61,6 +62,7 @@ from .game_data import (
     get_material_by_id,
     is_hidden_class,
     is_rare_class,
+    split_item_ref,
 )
 
 
@@ -162,18 +164,19 @@ def build_status_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
     disp = get_display_class_name(player)
     eq_lines = []
     for slot in EQUIP_SLOTS:
-        item = get_equipment_by_id((player.get("equipped") or {}).get(slot))
-        enh = get_slot_enhance_level(player, slot)
-        enh_tag = f" `+{enh}`" if enh > 0 else ""
+        item_ref = (player.get("equipped") or {}).get(slot)
+        item = get_equipment_by_id(item_ref)
+        _, enh = split_item_ref(item_ref)
+        enh_tag = f" `+{enh}`" if item and enh > 0 else ""
         if item:
             set_tag = ""
             if item.get("setId"):
                 sdef = get_equipment_set_by_id(item["setId"])
                 if sdef:
                     set_tag = f"\n  └ [{sdef['name']} 세트]"
-            eq_lines.append(f"**{SLOT_LABELS[slot]}**{enh_tag}: {item['name']} ({item['rarity']}){set_tag}")
+            eq_lines.append(f"**{SLOT_LABELS[slot]}**: {item['name']}{enh_tag} ({item['rarity']}){set_tag}")
         else:
-            eq_lines.append(f"**{SLOT_LABELS[slot]}**{enh_tag}: 비어 있음")
+            eq_lines.append(f"**{SLOT_LABELS[slot]}**: 비어 있음")
 
     is_capped = player["level"] >= CURRENT_LEVEL_CAP
     exp_line = (
@@ -373,18 +376,19 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
     d = compute_derived_stats(player)
     eq_lines = []
     for s in EQUIP_SLOTS:
-        item = get_equipment_by_id((player.get("equipped") or {}).get(s))
-        enh = get_slot_enhance_level(player, s)
-        enh_tag = f" `+{enh}`" if enh > 0 else ""
+        item_ref = (player.get("equipped") or {}).get(s)
+        item = get_equipment_by_id(item_ref)
+        _, enh = split_item_ref(item_ref)
+        enh_tag = f" `+{enh}`" if item and enh > 0 else ""
         if item:
             s_tag = ""
             if item.get("setId"):
                 sdef = get_equipment_set_by_id(item["setId"])
                 if sdef:
                     s_tag = f" ({sdef['name']})"
-            eq_lines.append(f"**{SLOT_LABELS[s]}**{enh_tag}: {item['name']} [{item['rarity']}]{s_tag}\n└ {format_equip_bonuses(item)}")
+            eq_lines.append(f"**{SLOT_LABELS[s]}**: {item['name']}{enh_tag} [{item['rarity']}]{s_tag}\n└ {format_equip_bonuses(item, enh)}")
         else:
-            eq_lines.append(f"**{SLOT_LABELS[s]}**{enh_tag}: 비어 있음")
+            eq_lines.append(f"**{SLOT_LABELS[s]}**: 비어 있음")
 
     counts: dict[str, int] = {}
     for iid in player["inventory"]:
@@ -394,11 +398,12 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
     inv_lines = []
     for iid in unique_ids[:15]:
         item = get_equipment_by_id(iid)
+        _, enh = split_item_ref(iid)
         if item:
             b_tag = " [보스전용]" if item.get("bossOnly") else ""
             inv_lines.append(
-                f"• **{item['name']}**{b_tag} x{counts[iid]}\n"
-                f"  └ {SLOT_LABELS[item['slot']]} · Lv.{item['levelReq']} | {format_equip_bonuses(item)}"
+                f"• **{format_item_name(item, enh)}**{b_tag} x{counts[iid]}\n"
+                f"  └ {SLOT_LABELS[item['slot']]} · Lv.{item['levelReq']} | {format_equip_bonuses(item, enh)}"
             )
 
     potions = [c for c in CONSUMABLES if c.get("kind") not in ("ammo", "material")]
@@ -444,23 +449,25 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
         sell_opts = []
         for iid in unique_ids[:25]:
             item = get_equipment_by_id(iid)
+            _, enh = split_item_ref(iid)
             if not item:
                 continue
-            desc = format_equip_bonuses(item)
+            disp_name = format_item_name(item, enh)
+            desc = format_equip_bonuses(item, enh)
             if player["level"] < item["levelReq"]:
                 desc = f"[Lv.{item['levelReq']} 필요] {desc}"
             elif not can_equip_item(player, item):
                 desc = f"[착용 불가] {desc}"
             equip_opts.append(
                 discord.SelectOption(
-                    label=f"{item['name']} ({SLOT_LABELS[item['slot']]} · Lv.{item['levelReq']})"[:100],
+                    label=f"{disp_name} ({SLOT_LABELS[item['slot']]} · Lv.{item['levelReq']})"[:100],
                     value=iid,
                     description=desc[:100],
                 )
             )
             sell_opts.append(
                 discord.SelectOption(
-                    label=f"{item['name']} — +{round(item['price'] * 0.5)} G"[:100],
+                    label=f"{disp_name} — +{round(item['price'] * 0.5)} G"[:100],
                     value=iid,
                     description=f"등급: {item['rarity']} · 보유 {counts[iid]}개"[:100],
                 )
@@ -811,11 +818,9 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
     elif cls.get("advancements"):
         adv = cls["advancements"]
         t2_chosen = player.get("advancementTier2")
-        t3_chosen = player.get("advancementTier3")
 
         for tier_num, key, req_lv, chosen_id in (
             (2, "tier2", ADVANCEMENT_LEVELS["tier2"], t2_chosen),
-            (3, "tier3", ADVANCEMENT_LEVELS["tier3"], t3_chosen),
         ):
             nodes = adv.get(key) or []
             unlocked = player["level"] >= req_lv
@@ -975,6 +980,7 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
             "도발" if a.get("tauntTurns", 0) > 0 else None,
             "스턴" if a.get("stunTurns", 0) > 0 else None,
             f"화상{a['burnTurns']}T" if a.get("burnTurns", 0) > 0 else None,
+            f"출혈{a['bleedTurns']}T" if a.get("bleedTurns", 0) > 0 else None,
             f"빙결{a['freezeTurns']}T" if a.get("freezeTurns", 0) > 0 else None,
             f"마비{a['paralyzeTurns']}T" if a.get("paralyzeTurns", 0) > 0 else None,
             f"뜯긴영혼{a['tornSoulTurns']}T" if a.get("tornSoulTurns", 0) > 0 else None,
@@ -1000,6 +1006,7 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
         etags = [
             "스턴" if e.get("stunTurns", 0) > 0 else None,
             f"화상{e['burnTurns']}T" if e.get("burnTurns", 0) > 0 else None,
+            f"출혈{e['bleedTurns']}T" if e.get("bleedTurns", 0) > 0 else None,
             f"빙결{e['freezeTurns']}T" if e.get("freezeTurns", 0) > 0 else None,
             f"마비{e['paralyzeTurns']}T" if e.get("paralyzeTurns", 0) > 0 else None,
             f"뜯긴영혼{e['tornSoulTurns']}T" if e.get("tornSoulTurns", 0) > 0 else None,
@@ -1206,7 +1213,7 @@ def build_help_embed() -> discord.Embed:
     )
     embed.add_field(
         name="성장 · 장비 · 제작",
-        value="`/스탯` 분배·초기화 (Lv×500G)\n`/장비` 장착·재료·판매\n`/상점` 장비·물약·강화석\n`/제작` 장비·재료 제작\n`/강화` 부위 강화\n`/각인` 영구 각인",
+        value="`/스탯` 분배·초기화 (Lv×500G)\n`/장비` 장착·재료·판매\n`/상점` 장비·물약·강화석\n`/제작` 장비·재료 제작\n`/강화` 장비 강화\n`/각인` 영구 각인",
         inline=False,
     )
     embed.add_field(
@@ -1300,10 +1307,11 @@ def build_enhance_view(
     lines = []
     view = _new_view()
     for idx, slot in enumerate(EQUIP_SLOTS):
-        item = get_equipment_by_id((player.get("equipped") or {}).get(slot))
-        cur = get_slot_enhance_level(player, slot)
+        item_ref = (player.get("equipped") or {}).get(slot)
+        item = get_equipment_by_id(item_ref)
+        _, cur = split_item_ref(item_ref)
         if not item:
-            lines.append(f"**{SLOT_LABELS[slot]}** `+{cur}` — 착용 중인 장비 없음")
+            lines.append(f"**{SLOT_LABELS[slot]}** — 착용 중인 장비 없음")
             view.add_item(
                 discord.ui.Button(
                     custom_id=_cid(player["userId"], "enhance_slot", slot),
@@ -1317,7 +1325,7 @@ def build_enhance_view(
 
         if cur >= MAX_ENHANCE_LEVEL:
             lines.append(
-                f"**{SLOT_LABELS[slot]}** `+{cur}` (MAX) — **{item['name']}**\n"
+                f"**{SLOT_LABELS[slot]}** — **{format_item_name(item, cur)}** (MAX)\n"
                 f"  └ 옵션 +{round(cur * ENHANCE_LEVEL_PCT_PER_STEP):g}% · 추가: {get_enhance_flat_label(slot, cur)}"
             )
             view.add_item(
@@ -1335,7 +1343,7 @@ def build_enhance_view(
         can_try = int(player.get("gold", 0)) >= int(cfg["goldCost"]) and can_afford_materials(player, cfg["materials"])
         fail_txt = "실패 시 -1" if cfg.get("downgradeOnFail") else "실패 시 유지"
         lines.append(
-            f"**{SLOT_LABELS[slot]}** `+{cur} → +{cur + 1}` — **{item['name']}**\n"
+            f"**{SLOT_LABELS[slot]}** — **{format_item_name(item, cur)}** (`+{cur} → +{cur + 1}`)\n"
             f"  └ 성공 {cfg['successPct']}% · {fail_txt}\n"
             f"  └ 비용: {cfg['goldCost']:,}G · {format_material_cost(cfg['materials'])}\n"
             f"  └ 현재 효과: 옵션 +{round(cur * ENHANCE_LEVEL_PCT_PER_STEP):g}% · {get_enhance_flat_label(slot, cur)}"
@@ -1352,7 +1360,7 @@ def build_enhance_view(
 
     embed = discord.Embed(
         color=embed_color,
-        title=f"{player['name']} · 장비 부위 강화",
+        title=f"{player['name']} · 장비 강화",
         description=(
             (f"> {feedback}\n\n" if feedback else "")
             + f"보유 골드: **{int(player.get('gold', 0)):,} G**\n\n"
@@ -1364,7 +1372,7 @@ def build_enhance_view(
         value=f"강화석 **{stone_cnt}개** · 상급 강화석 **{high_cnt}개**",
         inline=False,
     )
-    embed.set_footer(text=f"착용 부위 강화 방식: 장비를 교체해도 수치 유지 · +1당 옵션 +{ENHANCE_LEVEL_PCT_PER_STEP:g}% + 부위 고정 스탯 · 최대 +{MAX_ENHANCE_LEVEL} (파괴 없음)")
+    embed.set_footer(text=f"개별 장비 강화 방식: 강화 수치는 해당 장비에 귀속 (교체·거래 시 유지) · +1당 옵션 +{ENHANCE_LEVEL_PCT_PER_STEP:g}% + 부위 고정 스탯 · 최대 +{MAX_ENHANCE_LEVEL} (파괴 없음)")
     return embed, view
 
 
@@ -1467,6 +1475,7 @@ def _unit_tags_str(u: dict[str, Any]) -> str:
         "패링" if u.get("parryTurns", 0) > 0 else None,
         "스턴" if u.get("stunTurns", 0) > 0 else None,
         f"화상{u['burnTurns']}T" if u.get("burnTurns", 0) > 0 else None,
+        f"출혈{u['bleedTurns']}T" if u.get("bleedTurns", 0) > 0 else None,
         f"빙결{u['freezeTurns']}T" if u.get("freezeTurns", 0) > 0 else None,
         f"마비{u['paralyzeTurns']}T" if u.get("paralyzeTurns", 0) > 0 else None,
         f"뜯긴영혼{u['tornSoulTurns']}T" if u.get("tornSoulTurns", 0) > 0 else None,
@@ -1564,7 +1573,9 @@ def _format_offer(offer: dict[str, Any]) -> str:
             counts[iid] = counts.get(iid, 0) + 1
         for iid, cnt in counts.items():
             it = get_equipment_by_id(iid)
-            lines.append(f"• {it['name'] if it else iid} x{cnt}")
+            _, enh = split_item_ref(iid)
+            label = format_item_name(it, enh) if it else iid
+            lines.append(f"• {label} x{cnt}")
     else:
         lines.append("장비: 없음")
     return "\n".join(lines)
@@ -1607,8 +1618,9 @@ def build_trade_editor_view(trade: dict[str, Any], player: dict[str, Any]) -> tu
         if rem <= 0:
             continue
         it = get_equipment_by_id(iid)
+        _, enh = split_item_ref(iid)
         if it:
-            opts.append(discord.SelectOption(label=f"{it['name']} (남음 {rem})"[:100], value=iid, description=f"{SLOT_LABELS[it['slot']]} · Lv.{it['levelReq']}"[:100]))
+            opts.append(discord.SelectOption(label=f"{format_item_name(it, enh)} (남음 {rem})"[:100], value=iid, description=f"{SLOT_LABELS[it['slot']]} · Lv.{it['levelReq']}"[:100]))
     if opts:
         view.add_item(discord.ui.Select(custom_id=f"trd:{trade['id']}:add_item", placeholder="올릴 장비 선택 (최대 5개)", options=opts, row=1))
 

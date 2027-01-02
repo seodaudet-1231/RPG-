@@ -1,6 +1,6 @@
 """FANTASY — 게임 데이터 (Python / discord.py).
 
-- 레벨 상한: 최대 75레벨 (현재 개방 상한: 30레벨)
+- 레벨 상한: 최대 50레벨 (현재 개방 상한: 50레벨)
 - 0차 모험가: 2스킬 / 1차·2차 직업: 각 3스킬
 - 전직 구조:
   * 0차 (Lv.1 시작): 모험가
@@ -10,7 +10,6 @@
     - 궁수 → 건슬링어(총 사용), 명사수(치명타 기반 딜러), 사냥꾼(디버퍼+유틸 딜러)
     - 마법사 → 대마도사(정통 딜러+약골), 흑마법사(디버퍼)
     - 사제 → 비숍(버퍼), 성기사(탱+힐), 고행자(매우 약함)
-  * 3차 전직 (Lv.40): 추후 확정 (미정 슬롯)
 """
 
 from __future__ import annotations
@@ -18,8 +17,8 @@ from __future__ import annotations
 from typing import Any
 
 DEFENSE_CURVE_CONSTANT = 100  # DR = DEF / (DEF + 100)
-MAX_LEVEL = 75
-CURRENT_LEVEL_CAP = 30
+MAX_LEVEL = 50
+CURRENT_LEVEL_CAP = 50
 START_STAT_POINTS = 3
 STAT_POINTS_PER_LEVEL = 3
 STAT_RESET_COST_PER_LEVEL = 500
@@ -67,6 +66,7 @@ CLASS_EQUIP_COMPAT: dict[str, tuple[str, ...]] = {
     "predator": ("adventurer", "warrior"),
     # 희귀 직업
     "brawler": ("adventurer", "warrior"),
+    "pirate": ("adventurer", "warrior", "archer"),
 }
 
 COLORS = {
@@ -345,7 +345,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 1,
         "allowedClasses": ["adventurer", "warrior"],
         "price": 120,
-        "bonuses": {"physAtk": 4, "flatPhysPower": 4},
+        "bonuses": {"physAtk": 3, "flatPhysPower": 3},
         "description": "세월의 흔적은 남았지만 균형 잡힌 기본 한손검.",
     },
     {
@@ -356,7 +356,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 1,
         "allowedClasses": ["adventurer", "archer"],
         "price": 120,
-        "bonuses": {"physAtk": 3, "agi": 3, "flatPhysPower": 3},
+        "bonuses": {"physAtk": 2, "agi": 2, "flatPhysPower": 2},
         "description": "가볍고 시위가 부드러워 다루기 쉬운 사냥꾼의 활.",
     },
     {
@@ -367,7 +367,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 1,
         "allowedClasses": ["adventurer", "mage", "priest"],
         "price": 120,
-        "bonuses": {"magAtk": 4, "stm": 2, "flatMagPower": 4},
+        "bonuses": {"magAtk": 3, "stm": 2, "flatMagPower": 3},
         "description": "잔잔한 마력이 깃들어 기초 주문을 돕는 작은 지팡이.",
     },
     # Lv.4 ~ 20 무기
@@ -379,7 +379,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 4,
         "allowedClasses": ["adventurer", "warrior"],
         "price": 440,
-        "bonuses": {"physAtk": 7, "agi": 2, "flatPhysPower": 6},
+        "bonuses": {"physAtk": 5, "agi": 2, "flatPhysPower": 5},
         "description": "거칠게 벼린 이빨 모양 칼날이 살을 찢는 약탈자의 검.",
     },
     {
@@ -390,7 +390,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 7,
         "allowedClasses": ["adventurer", "archer"],
         "price": 720,
-        "bonuses": {"physAtk": 8, "agi": 6, "flatPhysPower": 8},
+        "bonuses": {"physAtk": 6, "agi": 5, "flatPhysPower": 6},
         "description": "질긴 힘줄로 팽팽히 당겨 급소를 꿰뚫는 사냥용 장궁.",
     },
     {
@@ -401,7 +401,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 8,
         "allowedClasses": ["adventurer", "mage", "priest"],
         "price": 780,
-        "bonuses": {"magAtk": 9, "stm": 5, "flatMagPower": 9},
+        "bonuses": {"magAtk": 7, "stm": 4, "flatMagPower": 7},
         "description": "푸른 동굴 광석이 마력과 기력을 안정적으로 공급한다.",
     },
     {
@@ -412,7 +412,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 15,
         "allowedClasses": ["adventurer", "mage", "priest"],
         "price": 1450,
-        "bonuses": {"magAtk": 13, "stm": 6, "vit": 2, "flatMagPower": 13},
+        "bonuses": {"magAtk": 10, "stm": 5, "vit": 2, "flatMagPower": 10},
         "description": "고대 룬 문자가 희미하게 울리며 주문의 위력을 끌어올린다.",
     },
     {
@@ -423,7 +423,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 20,
         "allowedClasses": ["adventurer", "mage", "priest"],
         "price": 2650,
-        "bonuses": {"magAtk": 17, "stm": 9, "vit": 4, "flatMagPower": 17},
+        "bonuses": {"magAtk": 13, "stm": 7, "vit": 3, "flatMagPower": 13},
         "description": "은은한 달빛의 마력을 머금어 주문과 치유를 강화하는 홀.",
     },
     {
@@ -434,7 +434,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 25,
         "allowedClasses": ["adventurer", "mage", "priest"],
         "price": 4400,
-        "bonuses": {"magAtk": 22, "stm": 11, "vit": 4, "flatMagPower": 22},
+        "bonuses": {"magAtk": 17, "stm": 9, "vit": 3, "flatMagPower": 17},
         "description": "꺼지지 않는 백야의 빛을 가둔 고순도 결정 지팡이.",
     },
     {
@@ -446,7 +446,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "bossOnly": True,
         "allowedClasses": ["adventurer", "warrior"],
         "price": 1750,
-        "bonuses": {"physAtk": 16, "vit": 6, "flatPhysPower": 16},
+        "bonuses": {"physAtk": 12, "vit": 5, "flatPhysPower": 12},
         "description": "오크 족장에게서 얻은 무겁고 압도적인 양날 도끼.",
     },
     {
@@ -458,7 +458,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "bossOnly": True,
         "allowedClasses": ["adventurer", "mage", "priest"],
         "price": 1750,
-        "bonuses": {"magAtk": 14, "stm": 6, "vit": 4, "flatMagPower": 14},
+        "bonuses": {"magAtk": 11, "stm": 5, "vit": 3, "flatMagPower": 11},
         "description": "고대의 전투 주술과 원한이 깃든 묵직한 홀.",
     },
     {
@@ -469,7 +469,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 20,
         "allowedClasses": ["adventurer", "archer"],
         "price": 2650,
-        "bonuses": {"physAtk": 15, "agi": 10, "flatPhysPower": 15},
+        "bonuses": {"physAtk": 12, "agi": 8, "flatPhysPower": 12},
         "description": "반동을 억눌러 빠른 연사와 정밀 사격을 양립시킨 대구경 권총.",
     },
     {
@@ -480,7 +480,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 20,
         "allowedClasses": ["adventurer", "warrior"],
         "price": 2650,
-        "bonuses": {"physAtk": 17, "agi": 8, "vit": 5, "flatPhysPower": 16},
+        "bonuses": {"physAtk": 13, "agi": 6, "vit": 4, "flatPhysPower": 12},
         "description": "발도와 중격 모두에 빈틈이 없는 날렵한 명검.",
     },
     # 갑옷
@@ -491,7 +491,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "rarity": "일반",
         "levelReq": 1,
         "price": 100,
-        "bonuses": {"vit": 2, "def": 4, "stm": 2},
+        "bonuses": {"vit": 2, "def": 3, "stm": 2},
         "description": "모험을 떠날 때 입는 기본 복장.",
     },
     {
@@ -501,7 +501,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "rarity": "일반",
         "levelReq": 1,
         "price": 140,
-        "bonuses": {"vit": 3, "def": 8, "agi": 1},
+        "bonuses": {"vit": 2, "def": 6, "agi": 1},
         "description": "기본적인 방어력과 움직임의 자유를 챙긴 갑옷.",
     },
     {
@@ -511,7 +511,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "rarity": "고급",
         "levelReq": 5,
         "price": 540,
-        "bonuses": {"vit": 6, "def": 18},
+        "bonuses": {"vit": 5, "def": 14},
         "description": "묵직한 사슬이 베기 공격의 피해를 크게 줄인다.",
     },
     {
@@ -521,7 +521,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "rarity": "고급",
         "levelReq": 8,
         "price": 780,
-        "bonuses": {"vit": 6, "def": 15, "agi": 5},
+        "bonuses": {"vit": 5, "def": 12, "agi": 4},
         "description": "질긴 늑대 가죽으로 만든 경갑.",
     },
     {
@@ -531,7 +531,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "rarity": "희귀",
         "levelReq": 11,
         "price": 1250,
-        "bonuses": {"vit": 10, "def": 28, "physAtk": 3},
+        "bonuses": {"vit": 8, "def": 22, "physAtk": 2},
         "description": "두꺼운 철판으로 덧댄 오크 전사의 흉갑.",
     },
     {
@@ -542,7 +542,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 15,
         "bossOnly": True,
         "price": 2350,
-        "bonuses": {"vit": 16, "def": 48, "stm": 4},
+        "bonuses": {"vit": 12, "def": 37, "stm": 3},
         "description": "잊혀진 골렘의 파편으로 벼려낸 거대한 외갑.",
     },
     # 각반
@@ -553,7 +553,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "rarity": "일반",
         "levelReq": 1,
         "price": 120,
-        "bonuses": {"def": 10, "vit": 3},
+        "bonuses": {"def": 8, "vit": 2},
         "description": "초반 몬스터의 공격을 막기에 충분한 덧댐 각반.",
     },
     {
@@ -563,7 +563,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "rarity": "일반",
         "levelReq": 1,
         "price": 120,
-        "bonuses": {"magAtk": 3, "stm": 4, "def": 3},
+        "bonuses": {"magAtk": 2, "stm": 3, "def": 2},
         "description": "기력을 차분히 다스려 치유와 마법을 보조하는 각반.",
     },
     {
@@ -573,7 +573,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "rarity": "고급",
         "levelReq": 9,
         "price": 680,
-        "bonuses": {"def": 22, "vit": 5},
+        "bonuses": {"def": 17, "vit": 4},
         "description": "투박하지만 단단한 광산산 철제 각반.",
     },
     # 신발
@@ -584,7 +584,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "rarity": "일반",
         "levelReq": 1,
         "price": 160,
-        "bonuses": {"vit": 3, "stm": 3},
+        "bonuses": {"vit": 2, "stm": 2},
         "description": "슬라임의 탄성을 밑창에 적용한 입문용 장화.",
     },
     {
@@ -594,7 +594,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "rarity": "고급",
         "levelReq": 5,
         "price": 520,
-        "bonuses": {"agi": 5, "stm": 3},
+        "bonuses": {"agi": 4, "stm": 2},
         "description": "기민한 발놀림을 돕는 가벼운 가죽 장화.",
     },
     {
@@ -605,7 +605,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 13,
         "bossOnly": True,
         "price": 1450,
-        "bonuses": {"physAtk": 6, "magAtk": 6, "vit": 5, "def": 8, "agi": 4},
+        "bonuses": {"physAtk": 5, "magAtk": 5, "vit": 4, "def": 6, "agi": 3},
         "description": "오크 족장의 패기를 상징하는 전리품 군화.",
     },
     {
@@ -616,7 +616,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 15,
         "bossOnly": True,
         "price": 2550,
-        "bonuses": {"vit": 12, "def": 30, "stm": 8},
+        "bonuses": {"vit": 9, "def": 23, "stm": 6},
         "description": "고대 골렘의 파편으로 벼려낸 묵직한 석조 장화.",
     },
     # ── 투구 (Lv.1~25 기본) ──
@@ -627,7 +627,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "rarity": "일반",
         "levelReq": 1,
         "price": 100,
-        "bonuses": {"vit": 2, "def": 5},
+        "bonuses": {"vit": 2, "def": 4},
         "description": "가볍게 머리를 보호하는 기본 모자.",
     },
     # ── Lv.25~30 상점용 일반 장비 ──
@@ -639,7 +639,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 25,
         "allowedClasses": ["adventurer", "warrior"],
         "price": 4400,
-        "bonuses": {"physAtk": 24, "vit": 8, "flatPhysPower": 26},
+        "bonuses": {"physAtk": 19, "vit": 6, "flatPhysPower": 20},
         "description": "성벽마저 가를 듯한 무게감으로 벼려낸 기사단 대검.",
     },
     {
@@ -650,7 +650,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 25,
         "allowedClasses": ["adventurer", "archer"],
         "price": 4400,
-        "bonuses": {"physAtk": 20, "agi": 14, "flatPhysPower": 22},
+        "bonuses": {"physAtk": 16, "agi": 11, "flatPhysPower": 17},
         "description": "정밀하게 깎은 시위로 단단한 갑옷을 꿰뚫는 은장 석궁.",
     },
     {
@@ -661,7 +661,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "allowedClasses": ["adventurer", "mage", "priest"],
         "price": 7000,
-        "bonuses": {"magAtk": 30, "stm": 12, "flatMagPower": 34},
+        "bonuses": {"magAtk": 23, "stm": 9, "flatMagPower": 27},
         "description": "새벽을 여는 첫빛의 마력을 머금은 상급 성홀.",
     },
     {
@@ -672,7 +672,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "allowedClasses": ["adventurer", "warrior"],
         "price": 7000,
-        "bonuses": {"physAtk": 28, "agi": 12, "vit": 8, "flatPhysPower": 32},
+        "bonuses": {"physAtk": 22, "agi": 9, "vit": 6, "flatPhysPower": 25},
         "description": "깃털처럼 가벼우면서도 부러지지 않는 신비한 금속의 명검.",
     },
     {
@@ -683,7 +683,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "allowedClasses": ["adventurer", "archer"],
         "price": 7000,
-        "bonuses": {"physAtk": 26, "agi": 18, "flatPhysPower": 30},
+        "bonuses": {"physAtk": 20, "agi": 14, "flatPhysPower": 23},
         "description": "숨 쉴 틈 없는 폭풍 같은 연사를 견디도록 단련된 명총.",
     },
     # ── 세트 1: 견습 기사 (Lv.10, 5세트: 체력 +80, 방어력 +7.5%) ──
@@ -695,7 +695,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 10,
         "setId": "apprentice_knight",
         "price": 780,
-        "bonuses": {"physAtk": 8, "vit": 3, "flatPhysPower": 8},
+        "bonuses": {"physAtk": 6, "vit": 2, "flatPhysPower": 6},
         "description": "견습 기사단 제식 한손검.",
     },
     {
@@ -706,7 +706,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 10,
         "setId": "apprentice_knight",
         "price": 640,
-        "bonuses": {"vit": 4, "def": 16},
+        "bonuses": {"vit": 3, "def": 12},
         "description": "견습 기사단 제식 철제 투구.",
     },
     {
@@ -717,7 +717,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 10,
         "setId": "apprentice_knight",
         "price": 760,
-        "bonuses": {"vit": 6, "def": 24},
+        "bonuses": {"vit": 5, "def": 19},
         "description": "견습 기사단 제식 사슬 흉갑.",
     },
     {
@@ -728,7 +728,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 10,
         "setId": "apprentice_knight",
         "price": 720,
-        "bonuses": {"def": 24, "vit": 6},
+        "bonuses": {"def": 19, "vit": 5},
         "description": "견습 기사단 제식 철제 각반.",
     },
     {
@@ -739,7 +739,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 10,
         "setId": "apprentice_knight",
         "price": 600,
-        "bonuses": {"vit": 4, "def": 10, "stm": 4},
+        "bonuses": {"vit": 3, "def": 8, "stm": 3},
         "description": "견습 기사단 제식 철제 장화.",
     },
     # ── 세트 2: 푸른 바람 (Lv.20, 5세트) ──
@@ -751,7 +751,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 20,
         "setId": "azure_wind",
         "price": 2850,
-        "bonuses": {"physAtk": 15, "agi": 11, "flatPhysPower": 16},
+        "bonuses": {"physAtk": 12, "agi": 9, "flatPhysPower": 12},
         "description": "바람을 가르는 유연한 곡궁.",
     },
     {
@@ -762,7 +762,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 20,
         "setId": "azure_wind",
         "price": 2150,
-        "bonuses": {"agi": 8, "def": 18, "vit": 4},
+        "bonuses": {"agi": 6, "def": 14, "vit": 3},
         "description": "시야를 트이게 하는 가벼운 두건.",
     },
     {
@@ -773,7 +773,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 20,
         "setId": "azure_wind",
         "price": 2650,
-        "bonuses": {"agi": 9, "def": 28, "vit": 8},
+        "bonuses": {"agi": 7, "def": 22, "vit": 6},
         "description": "질풍처럼 움직이게 돕는 경갑 외투.",
     },
     {
@@ -784,7 +784,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 20,
         "setId": "azure_wind",
         "price": 2250,
-        "bonuses": {"agi": 7, "physAtk": 8, "stm": 5, "def": 12},
+        "bonuses": {"agi": 5, "physAtk": 6, "stm": 4, "def": 9},
         "description": "움직임이 가볍고 빠른 경갑 각반.",
     },
     {
@@ -795,7 +795,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 20,
         "setId": "azure_wind",
         "price": 2150,
-        "bonuses": {"agi": 10, "stm": 6, "def": 12, "vit": 4},
+        "bonuses": {"agi": 8, "stm": 5, "def": 9, "vit": 3},
         "description": "바람의 가호를 품은 신속의 장화.",
     },
     # ── 세트 3: 진홍 강철 (Lv.25, 5세트) ──
@@ -807,7 +807,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 25,
         "setId": "crimson_steel",
         "price": 4100,
-        "bonuses": {"physAtk": 21, "vit": 7, "flatPhysPower": 22},
+        "bonuses": {"physAtk": 16, "vit": 5, "flatPhysPower": 17},
         "description": "붉은 광택이 감도는 예리한 강철검.",
     },
     {
@@ -818,7 +818,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 25,
         "setId": "crimson_steel",
         "price": 3100,
-        "bonuses": {"vit": 9, "def": 34, "physAtk": 5},
+        "bonuses": {"vit": 7, "def": 27, "physAtk": 4},
         "description": "전장의 충격을 흡수하는 강철 투구.",
     },
     {
@@ -829,7 +829,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 25,
         "setId": "crimson_steel",
         "price": 3900,
-        "bonuses": {"vit": 14, "def": 52, "physAtk": 6},
+        "bonuses": {"vit": 11, "def": 41, "physAtk": 5},
         "description": "공격과 방어를 겸비한 판금 갑옷.",
     },
     {
@@ -840,7 +840,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 25,
         "setId": "crimson_steel",
         "price": 3200,
-        "bonuses": {"def": 40, "vit": 8, "physAtk": 4},
+        "bonuses": {"def": 31, "vit": 6, "physAtk": 3},
         "description": "적의 충격을 받아내는 중형 강철 각반.",
     },
     {
@@ -851,7 +851,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 25,
         "setId": "crimson_steel",
         "price": 3000,
-        "bonuses": {"physAtk": 9, "vit": 8, "def": 16},
+        "bonuses": {"physAtk": 7, "vit": 6, "def": 12},
         "description": "전선을 굳건히 버텨내는 판금 장화.",
     },
     # ── 세트 4: 성좌 마도 (Lv.30, 5세트) ──
@@ -863,7 +863,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "setId": "astral_sage",
         "price": 6600,
-        "bonuses": {"magAtk": 29, "stm": 12, "vit": 6, "flatMagPower": 30},
+        "bonuses": {"magAtk": 23, "stm": 9, "vit": 5, "flatMagPower": 23},
         "description": "별빛을 모아 쏘아내는 대현자의 지팡이.",
     },
     {
@@ -874,7 +874,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "setId": "astral_sage",
         "price": 5000,
-        "bonuses": {"magAtk": 11, "stm": 9, "def": 24, "vit": 6},
+        "bonuses": {"magAtk": 9, "stm": 7, "def": 19, "vit": 5},
         "description": "집중력을 극대화하는 별자리 관.",
     },
     {
@@ -885,7 +885,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "setId": "astral_sage",
         "price": 6100,
-        "bonuses": {"magAtk": 16, "stm": 12, "def": 42, "vit": 12},
+        "bonuses": {"magAtk": 12, "stm": 9, "def": 33, "vit": 9},
         "description": "마력을 증폭시키는 별빛 직물 로브.",
     },
     {
@@ -896,7 +896,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "setId": "astral_sage",
         "price": 5100,
-        "bonuses": {"magAtk": 13, "stm": 11, "def": 26, "vit": 6},
+        "bonuses": {"magAtk": 10, "stm": 9, "def": 20, "vit": 5},
         "description": "별빛의 마력이 흐르는 경량 각반.",
     },
     {
@@ -907,7 +907,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "setId": "astral_sage",
         "price": 4800,
-        "bonuses": {"magAtk": 12, "stm": 10, "agi": 6, "def": 18, "vit": 6},
+        "bonuses": {"magAtk": 9, "stm": 8, "agi": 5, "def": 14, "vit": 5},
         "description": "발걸음을 가다듬어 주문을 안정시키는 장화.",
     },
     # ── 세트 5: 강철 수호 (Lv.30, 5세트) ──
@@ -919,7 +919,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "setId": "iron_warden",
         "price": 6500,
-        "bonuses": {"physAtk": 22, "vit": 12, "def": 18, "flatPhysPower": 22},
+        "bonuses": {"physAtk": 17, "vit": 9, "def": 14, "flatPhysPower": 17},
         "description": "전선을 굳건히 지키는 수호자의 철퇴.",
     },
     {
@@ -930,7 +930,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "setId": "iron_warden",
         "price": 5000,
-        "bonuses": {"vit": 14, "def": 46, "stm": 5},
+        "bonuses": {"vit": 11, "def": 36, "stm": 4},
         "description": "두꺼운 장갑으로 머리를 감싼 투구.",
     },
     {
@@ -941,7 +941,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "setId": "iron_warden",
         "price": 6200,
-        "bonuses": {"vit": 20, "def": 68, "stm": 6},
+        "bonuses": {"vit": 16, "def": 53, "stm": 5},
         "description": "강철 요새에 비견되는 최상급 중갑.",
     },
     {
@@ -952,7 +952,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "setId": "iron_warden",
         "price": 5400,
-        "bonuses": {"vit": 12, "def": 56},
+        "bonuses": {"vit": 9, "def": 44},
         "description": "거대한 충격도 버텨내는 두꺼운 각반.",
     },
     {
@@ -963,7 +963,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "setId": "iron_warden",
         "price": 4900,
-        "bonuses": {"vit": 15, "def": 32, "stm": 8},
+        "bonuses": {"vit": 12, "def": 25, "stm": 6},
         "description": "꺾이지 않는 수호자의 철제 장화.",
     },
     # ── 보스 전용 장비 (상점 미판매 · 보스 드롭 전용) ──
@@ -976,7 +976,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "bossOnly": True,
         "allowedClasses": ["adventurer", "warrior"],
         "price": 5600,
-        "bonuses": {"physAtk": 28, "vit": 10, "flatPhysPower": 32},
+        "bonuses": {"physAtk": 22, "vit": 8, "flatPhysPower": 25},
         "description": "오크 대전사가 전장을 가르며 휘두르던 거대한 파쇄 대검. 보스 전리품으로만 획득 가능.",
     },
     {
@@ -987,7 +987,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 25,
         "bossOnly": True,
         "price": 5200,
-        "bonuses": {"vit": 18, "def": 56, "physAtk": 10},
+        "bonuses": {"vit": 14, "def": 44, "physAtk": 8},
         "description": "수많은 칼자국에도 끄떡없는 오크 대전사의 흉갑. 보스 전리품으로만 획득 가능.",
     },
     {
@@ -999,7 +999,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "bossOnly": True,
         "allowedClasses": ["adventurer", "archer"],
         "price": 8800,
-        "bonuses": {"physAtk": 32, "agi": 22, "flatPhysPower": 38},
+        "bonuses": {"physAtk": 25, "agi": 17, "flatPhysPower": 30},
         "description": "천공의 심판 빛줄기를 쏘아내는 신성의 대리인의 활. 보스 전리품으로만 획득 가능.",
     },
     {
@@ -1011,7 +1011,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "bossOnly": True,
         "allowedClasses": ["adventurer", "mage", "priest"],
         "price": 8800,
-        "bonuses": {"magAtk": 35, "stm": 14, "agi": 10, "flatMagPower": 40},
+        "bonuses": {"magAtk": 27, "stm": 11, "agi": 8, "flatMagPower": 31},
         "description": "하늘의 벼락을 부르는 대리인의 왕홀. 보스 전리품으로만 획득 가능.",
     },
     {
@@ -1022,7 +1022,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "bossOnly": True,
         "price": 7800,
-        "bonuses": {"vit": 18, "def": 52, "physAtk": 12, "magAtk": 12, "agi": 8},
+        "bonuses": {"vit": 14, "def": 41, "physAtk": 9, "magAtk": 9, "agi": 6},
         "description": "신성한 광륜이 맴도는 대리인의 투구. 보스 전리품으로만 획득 가능.",
     },
     {
@@ -1033,7 +1033,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "levelReq": 30,
         "bossOnly": True,
         "price": 8400,
-        "bonuses": {"physAtk": 14, "magAtk": 14, "vit": 14, "def": 34, "agi": 12, "stm": 10},
+        "bonuses": {"physAtk": 11, "magAtk": 11, "vit": 11, "def": 27, "agi": 9, "stm": 8},
         "description": "허공을 디디는 듯한 대리인의 성화 장화. 보스 전리품으로만 획득 가능.",
     },
     # ── 제작 전용 보스 장비 (상점 미판매 · 보스 재료 제작) ──
@@ -1047,7 +1047,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "craftOnly": True,
         "allowedClasses": ["adventurer", "warrior"],
         "price": 2400,
-        "bonuses": {"physAtk": 19, "vit": 7, "flatPhysPower": 20},
+        "bonuses": {"physAtk": 15, "vit": 5, "flatPhysPower": 16},
         "description": "족장의 심장을 벼려 만든 붉은 양날 도끼. 제작 전용.",
     },
     {
@@ -1059,7 +1059,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "bossOnly": True,
         "craftOnly": True,
         "price": 3200,
-        "bonuses": {"vit": 14, "def": 42, "stm": 6},
+        "bonuses": {"vit": 11, "def": 33, "stm": 5},
         "description": "고대 골렘의 핵으로 주조한 난공불락의 투구. 제작 전용.",
     },
     {
@@ -1071,7 +1071,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "bossOnly": True,
         "craftOnly": True,
         "price": 5400,
-        "bonuses": {"vit": 13, "def": 48, "physAtk": 9, "agi": 5},
+        "bonuses": {"vit": 10, "def": 37, "physAtk": 7, "agi": 4},
         "description": "대전사의 뿔을 덧댄 파괴적인 중갑 각반. 제작 전용.",
     },
     {
@@ -1083,7 +1083,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "bossOnly": True,
         "craftOnly": True,
         "price": 8600,
-        "bonuses": {"vit": 16, "def": 46, "magAtk": 18, "stm": 14, "agi": 8},
+        "bonuses": {"vit": 12, "def": 36, "magAtk": 14, "stm": 11, "agi": 6},
         "description": "신성의 깃털을 엮어 만든 성스러운 전투의. 제작 전용.",
     },
     {
@@ -1096,7 +1096,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "craftOnly": True,
         "allowedClasses": ["adventurer", "warrior"],
         "price": 12000,
-        "bonuses": {"physAtk": 38, "vit": 12, "agi": 14, "flatPhysPower": 44},
+        "bonuses": {"physAtk": 30, "vit": 9, "agi": 11, "flatPhysPower": 34},
         "description": "심연의 결정을 품은 최강급 대검. 제작 전용.",
     },
     {
@@ -1109,7 +1109,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "craftOnly": True,
         "allowedClasses": ["adventurer", "archer"],
         "price": 12000,
-        "bonuses": {"physAtk": 35, "agi": 26, "stm": 10, "flatPhysPower": 42},
+        "bonuses": {"physAtk": 27, "agi": 20, "stm": 8, "flatPhysPower": 33},
         "description": "심연의 결정을 시위에 꿴 칠흑의 장궁. 제작 전용.",
     },
     {
@@ -1122,7 +1122,7 @@ EQUIPMENT: list[dict[str, Any]] = [
         "craftOnly": True,
         "allowedClasses": ["adventurer", "mage", "priest"],
         "price": 12000,
-        "bonuses": {"magAtk": 40, "stm": 18, "agi": 10, "flatMagPower": 46},
+        "bonuses": {"magAtk": 31, "stm": 14, "agi": 8, "flatMagPower": 36},
         "description": "심연의 결정으로 봉인된 금단의 마도서. 제작 전용.",
     },
 ]
@@ -1251,13 +1251,13 @@ STARTER_CLASS: dict[str, Any] = {
         {
             "id": "sk_adv_swing",
             "name": "휘두르기",
-            "description": "무기를 크게 휘둘러 110% 물리 피해를 입힌다.",
-            "stmCost": 8,
+            "description": "무기를 크게 휘둘러 모든 적에게 85% 물리 피해를 입힌다.",
+            "stmCost": 10,
             "cooldown": 0,
             "kind": "attack",
             "damageType": "physical",
-            "targetType": "enemy",
-            "multiplier": 1.1,
+            "targetType": "all_enemies",
+            "multiplier": 0.85,
             "hits": 1,
             "scalingStat": "physAtk",
             "unlockLevel": 1,
@@ -1295,8 +1295,8 @@ MIMIC_CLASS: dict[str, Any] = {
             "id": "sk_mimic",
             "name": "흉내",
             "description": (
-                "물공+마공 합산 기준으로 무작위 초(超)-일격(600%), 초(超)-속사(125%×3~5타), "
-                "초(超)-마나샷(450%+화상/빙결/마비 2턴), 초(超)-성광(체력 60% 회복) 중 하나를 사용한다."
+                "물공+마공 합산 기준으로 무작위 초(超)-일격(600% 물리), 초(超)-속사(125%×3~5타 물리), "
+                "초(超)-마나샷(450% 마법+화상/빙결/마비 2턴), 초(超)-성광(체력 60% 회복) 중 하나를 사용한다."
             ),
             "stmCost": 18,
             "cooldown": 0,
@@ -1395,13 +1395,13 @@ POISON_KING_CLASS: dict[str, Any] = {
         {
             "id": "sk_pk_flower_rain",
             "name": "만천화우",
-            "description": "60% 물리 피해 4~7타 + 타수마다 25% 확률로 추가 중독 1스택.",
-            "stmCost": 22,
+            "description": "모든 적에게 40% 물리 피해 4~7타 + 타수마다 25% 확률로 추가 중독 1스택.",
+            "stmCost": 24,
             "cooldown": 2,
             "kind": "attack",
             "damageType": "physical",
-            "targetType": "enemy",
-            "multiplier": 0.6,
+            "targetType": "all_enemies",
+            "multiplier": 0.4,
             "minHits": 4,
             "maxHits": 7,
             "poisonStackChancePerHit": 0.25,
@@ -1594,13 +1594,13 @@ SHAMAN_CLASS: dict[str, Any] = {
         {
             "id": "sk_shm_five_elements",
             "name": "오행진",
-            "description": "500% 마법 피해 + 화상(턴당 5% + 마법 피해 -20%)/빙결/마비/독(턴당 5% + 물리 피해 -20%) 중 하나 2턴 부여.",
-            "stmCost": 26,
+            "description": "모든 적에게 340% 마법 피해 + 각각 화상(턴당 5% + 마법 피해 -20%)/빙결/마비/독(턴당 5% + 물리 피해 -20%) 중 하나 2턴 부여.",
+            "stmCost": 28,
             "cooldown": 3,
             "kind": "shaman_five_elements",
             "damageType": "magical",
-            "targetType": "enemy",
-            "multiplier": 5.0,
+            "targetType": "all_enemies",
+            "multiplier": 3.4,
             "scalingStat": "magAtk",
             "unlockLevel": 5,
         },
@@ -1732,7 +1732,69 @@ BRAWLER_CLASS: dict[str, Any] = {
     ],
 }
 
-RARE_CLASSES: list[dict[str, Any]] = [BRAWLER_CLASS]
+# ── 희귀 직업: 해적 (전사/궁수로 50,000 G 이상 보유 상태에서 고블린 처치 시 각성) ──
+PIRATE_CLASS: dict[str, Any] = {
+    "id": "pirate",
+    "name": "해적",
+    "role": "특수 · 약탈·포격·함대 지휘",
+    "classRarity": "rare",
+    "tier": 2,
+    "requiredLevel": 1,
+    "primaryStats": ["physAtk", "vit", "agi"],
+    "description": "거친 바다와 보물을 좇아온 대양의 패자. 몰아치는 백병전과 전장 전체를 불태우는 포격, 그리고 유령선의 저주로 바다를 지배합니다.",
+    "unlockHint": "막대한 전리품을 품은 채 거친 승리를 거두면...",
+    "passiveName": "대양의 패자",
+    "passiveSummary": "물리 공격력 +15% · 최대 체력 +15% · 전투 승리 골드 +30% · 방어력 무시 +10% · 매 턴 체력 4% 회복.",
+    "color": 0x0EA5E9,
+    "baseStats": {"physAtk": 17, "magAtk": 5, "vit": 15, "def": 11, "agi": 14, "stm": 14},
+    "starterEquipmentIds": {},
+    "skills": [
+        {
+            "id": "sk_pir_boarding",
+            "name": "백병전!",
+            "description": "120% 물리 피해 4타 + 입힌 피해의 15% 흡수 + 20% 확률 출혈 2턴(턴당 체력 -7.5% · 선공 불가).",
+            "stmCost": 16,
+            "cooldown": 0,
+            "kind": "pirate_boarding",
+            "damageType": "physical",
+            "targetType": "enemy",
+            "multiplier": 1.2,
+            "hits": 4,
+            "scalingStat": "physAtk",
+            "unlockLevel": 1,
+        },
+        {
+            "id": "sk_pir_cannon",
+            "name": "포격전!",
+            "description": "전체 적에게 500% 물리 피해 1타 + 45% 확률 화상 2턴.",
+            "stmCost": 24,
+            "cooldown": 2,
+            "kind": "pirate_cannon",
+            "damageType": "physical",
+            "targetType": "all_enemies",
+            "multiplier": 5.0,
+            "scalingStat": "physAtk",
+            "unlockLevel": 1,
+        },
+        {
+            "id": "sk_pir_ghostship",
+            "name": "『유령선』",
+            "description": "3턴간 적 전원 공격력/방어력 -25% · 30% 확률 스턴 1턴 + 아군 전원 보호막 15% · 피해 감소 30%.",
+            "stmCost": 28,
+            "cooldown": 5,
+            "kind": "pirate_ghostship",
+            "damageType": "physical",
+            "targetType": "all_enemies",
+            "scalingStat": "physAtk",
+            "unlockLevel": 1,
+        },
+    ],
+}
+
+RARE_CLASSES: list[dict[str, Any]] = [
+    BRAWLER_CLASS,
+    PIRATE_CLASS,
+]
 RARE_CLASS_IDS: set[str] = {c["id"] for c in RARE_CLASSES}
 
 # 1차 전직 직업 (Lv.5): 전사 / 궁수 / 마법사 / 사제 (각 3스킬)
@@ -1949,13 +2011,13 @@ CLASSES: list[dict[str, Any]] = [
                         {
                             "id": "sk_war_t2_justice",
                             "name": "전장의 외침",
-                            "description": "235% 물리 피해 + 최대 체력 20% 보호막 + 도발 2턴.",
+                            "description": "모든 적에게 175% 물리 피해 + 최대 체력 20% 보호막 + 도발 2턴.",
                             "stmCost": 24,
                             "cooldown": 2,
                             "kind": "attack",
                             "damageType": "physical",
-                            "targetType": "enemy",
-                            "multiplier": 2.35,
+                            "targetType": "all_enemies",
+                            "multiplier": 1.75,
                             "shieldMaxHpPct": 20,
                             "tauntTurns": 2,
                             "hits": 1,
@@ -2080,13 +2142,13 @@ CLASSES: list[dict[str, Any]] = [
             {
                 "id": "sk_arc_rain",
                 "name": "화살비",
-                "description": "40% 물리 피해를 1~10타 랜덤으로 쏟아붓는다.",
-                "stmCost": 22,
+                "description": "모든 적에게 28% 물리 피해를 1~10타 랜덤으로 쏟아붓는다.",
+                "stmCost": 24,
                 "cooldown": 2,
                 "kind": "attack",
                 "damageType": "physical",
-                "targetType": "enemy",
-                "multiplier": 0.4,
+                "targetType": "all_enemies",
+                "multiplier": 0.28,
                 "minHits": 1,
                 "maxHits": 10,
                 "scalingStat": "physAtk",
@@ -2106,13 +2168,13 @@ CLASSES: list[dict[str, Any]] = [
                         {
                             "id": "sk_arc_t2_revolver",
                             "name": "난사",
-                            "description": "방어력 10% 무시 + 45% 물리 피해 4연타!",
-                            "stmCost": 18,
+                            "description": "모든 적에게 방어력 10% 무시 + 35% 물리 피해 4연타!",
+                            "stmCost": 20,
                             "cooldown": 0,
                             "kind": "attack",
                             "damageType": "physical",
-                            "targetType": "enemy",
-                            "multiplier": 0.45,
+                            "targetType": "all_enemies",
+                            "multiplier": 0.35,
                             "hits": 4,
                             "ignoreDefPct": 10,
                             "scalingStat": "physAtk",
@@ -2381,13 +2443,13 @@ CLASSES: list[dict[str, Any]] = [
                         {
                             "id": "sk_mag_t2_meteor",
                             "name": "메테오 스트라이크",
-                            "description": "모든 적에게 방어력 30% 무시 + 230% 마법 피해!",
+                            "description": "모든 적에게 방어력 30% 무시 + 200% 마법 피해!",
                             "stmCost": 30,
                             "cooldown": 3,
                             "kind": "attack",
                             "damageType": "magical",
                             "targetType": "all_enemies",
-                            "multiplier": 2.3,
+                            "multiplier": 2.0,
                             "ignoreDefPct": 30,
                             "hits": 1,
                             "scalingStat": "magAtk",
@@ -2406,13 +2468,13 @@ CLASSES: list[dict[str, Any]] = [
                         {
                             "id": "sk_mag_t2_curse",
                             "name": "저주의 파동",
-                            "description": "135% 마법 피해 + 2턴 방어력 -20% 디버프.",
-                            "stmCost": 15,
+                            "description": "모든 적에게 105% 마법 피해 + 2턴 방어력 -20% 디버프.",
+                            "stmCost": 17,
                             "cooldown": 0,
                             "kind": "attack",
                             "damageType": "magical",
-                            "targetType": "enemy",
-                            "multiplier": 1.35,
+                            "targetType": "all_enemies",
+                            "multiplier": 1.05,
                             "defDownTurns": 2,
                             "defDownPct": 20,
                             "hits": 1,
@@ -2709,13 +2771,13 @@ MONSTERS: list[dict[str, Any]] = [
         "level": 1,
         "levelRange": "Lv.1~2",
         "region": "초보자 초원",
-        "hp": 65,
-        "physPower": 14,
-        "magPower": 6,
-        "def": 10,
-        "agi": 4,
-        "expReward": 28,
-        "goldReward": 18,
+        "hp": 80,
+        "physPower": 17,
+        "magPower": 7,
+        "def": 12,
+        "agi": 5,
+        "expReward": 30,
+        "goldReward": 20,
         "drops": [{"itemId": "r_slime_charm", "chance": 0.25}],
         "materialDrops": [
             {"materialId": "mat_slime_gel", "chance": 0.70, "min": 1, "max": 2},
@@ -2729,13 +2791,13 @@ MONSTERS: list[dict[str, Any]] = [
         "level": 4,
         "levelRange": "Lv.3~5",
         "region": "고블린 숲 입구",
-        "hp": 118,
-        "physPower": 24,
-        "magPower": 8,
-        "def": 22,
-        "agi": 9,
-        "expReward": 58,
-        "goldReward": 38,
+        "hp": 150,
+        "physPower": 30,
+        "magPower": 10,
+        "def": 26,
+        "agi": 11,
+        "expReward": 64,
+        "goldReward": 42,
         "drops": [{"itemId": "w_goblin_cleaver", "chance": 0.22}],
         "materialDrops": [
             {"materialId": "mat_goblin_tooth", "chance": 0.70, "min": 1, "max": 2},
@@ -2749,13 +2811,13 @@ MONSTERS: list[dict[str, Any]] = [
         "level": 6,
         "levelRange": "Lv.5~7",
         "region": "어둠의 동굴",
-        "hp": 145,
-        "physPower": 26,
-        "magPower": 22,
-        "def": 20,
-        "agi": 18,
-        "expReward": 84,
-        "goldReward": 54,
+        "hp": 185,
+        "physPower": 33,
+        "magPower": 28,
+        "def": 25,
+        "agi": 20,
+        "expReward": 92,
+        "goldReward": 60,
         "drops": [{"itemId": "r_bat_earring", "chance": 0.28}],
         "materialDrops": [
             {"materialId": "mat_bat_wing", "chance": 0.72, "min": 1, "max": 2},
@@ -2770,13 +2832,13 @@ MONSTERS: list[dict[str, Any]] = [
         "level": 8,
         "levelRange": "Lv.7~9",
         "region": "고블린 안개숲 심부",
-        "hp": 215,
-        "physPower": 40,
-        "magPower": 10,
-        "def": 36,
-        "agi": 17,
-        "expReward": 122,
-        "goldReward": 78,
+        "hp": 280,
+        "physPower": 50,
+        "magPower": 13,
+        "def": 45,
+        "agi": 19,
+        "expReward": 135,
+        "goldReward": 86,
         "drops": [
             {"itemId": "w_wolf_longbow", "chance": 0.18},
             {"itemId": "a_wolf_cloak", "chance": 0.18},
@@ -2793,13 +2855,13 @@ MONSTERS: list[dict[str, Any]] = [
         "level": 10,
         "levelRange": "Lv.9~11",
         "region": "버려진 광산",
-        "hp": 295,
-        "physPower": 48,
-        "magPower": 16,
-        "def": 65,
-        "agi": 13,
-        "expReward": 168,
-        "goldReward": 112,
+        "hp": 390,
+        "physPower": 60,
+        "magPower": 20,
+        "def": 80,
+        "agi": 15,
+        "expReward": 185,
+        "goldReward": 124,
         "drops": [
             {"itemId": "o_kobold_buckler", "chance": 0.22},
             {"itemId": "w_cobalt_wand", "chance": 0.18},
@@ -2816,13 +2878,13 @@ MONSTERS: list[dict[str, Any]] = [
         "level": 12,
         "levelRange": "Lv.11~13",
         "region": "오크 요새 외곽",
-        "hp": 420,
-        "physPower": 66,
-        "magPower": 18,
-        "def": 85,
-        "agi": 11,
-        "expReward": 245,
-        "goldReward": 165,
+        "hp": 560,
+        "physPower": 82,
+        "magPower": 23,
+        "def": 105,
+        "agi": 13,
+        "expReward": 270,
+        "goldReward": 182,
         "drops": [{"itemId": "a_orc_ironplate", "chance": 0.2}],
         "materialDrops": [
             {"materialId": "mat_iron_ore", "chance": 0.80, "min": 1, "max": 3},
@@ -2837,13 +2899,13 @@ MONSTERS: list[dict[str, Any]] = [
         "levelRange": "Lv.14~15 (보스)",
         "isBoss": True,
         "region": "오크 요새 본성",
-        "hp": 980,
-        "physPower": 94,
-        "magPower": 42,
-        "def": 115,
-        "agi": 15,
-        "expReward": 620,
-        "goldReward": 420,
+        "hp": 1380,
+        "physPower": 120,
+        "magPower": 54,
+        "def": 145,
+        "agi": 17,
+        "expReward": 700,
+        "goldReward": 470,
         "drops": [
             {"itemId": "w_orc_waraxe", "chance": 0.28},
             {"itemId": "w_chief_scepter", "chance": 0.28},
@@ -2867,13 +2929,13 @@ MONSTERS: list[dict[str, Any]] = [
         "levelRange": "Lv.20 (보스)",
         "isBoss": True,
         "region": "잊혀진 석조 유적",
-        "hp": 2100,
-        "physPower": 118,
-        "magPower": 55,
-        "def": 150,
-        "agi": 14,
-        "expReward": 1200,
-        "goldReward": 850,
+        "hp": 3000,
+        "physPower": 152,
+        "magPower": 72,
+        "def": 195,
+        "agi": 17,
+        "expReward": 1380,
+        "goldReward": 980,
         "drops": [
             {"itemId": "a_golem_plate", "chance": 0.3},
             {"itemId": "r_golem_core", "chance": 0.35},
@@ -2905,13 +2967,13 @@ MONSTERS: list[dict[str, Any]] = [
         "levelRange": "Lv.25 (보스)",
         "isBoss": True,
         "region": "붉은 협곡 요새",
-        "hp": 3800,
-        "physPower": 165,
-        "magPower": 70,
-        "def": 190,
-        "agi": 22,
-        "expReward": 2200,
-        "goldReward": 1450,
+        "hp": 5600,
+        "physPower": 218,
+        "magPower": 95,
+        "def": 250,
+        "agi": 26,
+        "expReward": 2600,
+        "goldReward": 1700,
         "drops": [
             {"itemId": "w_orc_warlord_gs", "chance": 0.22},
             {"itemId": "a_orc_warlord_mail", "chance": 0.24},
@@ -2933,13 +2995,13 @@ MONSTERS: list[dict[str, Any]] = [
         "levelRange": "Lv.40 (보스)",
         "isBoss": True,
         "region": "천공의 성소",
-        "hp": 9200,
-        "physPower": 250,
-        "magPower": 240,
-        "def": 270,
-        "agi": 38,
-        "expReward": 5800,
-        "goldReward": 3600,
+        "hp": 14200,
+        "physPower": 340,
+        "magPower": 325,
+        "def": 360,
+        "agi": 44,
+        "expReward": 7000,
+        "goldReward": 4300,
         "drops": [
             {"itemId": "w_wyvern_bow", "chance": 0.18},
             {"itemId": "w_wyvern_rod", "chance": 0.18},
@@ -2962,13 +3024,13 @@ MONSTERS: list[dict[str, Any]] = [
         "level": 18,
         "levelRange": "Lv.17~19",
         "region": "잊혀진 석조 유적",
-        "hp": 680,
-        "physPower": 88,
-        "magPower": 35,
-        "def": 125,
-        "agi": 12,
-        "expReward": 340,
-        "goldReward": 220,
+        "hp": 960,
+        "physPower": 114,
+        "magPower": 46,
+        "def": 160,
+        "agi": 14,
+        "expReward": 390,
+        "goldReward": 255,
         "drops": [{"itemId": "a_orc_ironplate", "chance": 0.14}],
         "materialDrops": [
             {"materialId": "mat_iron_ore", "chance": 0.80, "min": 1, "max": 3},
@@ -2983,13 +3045,13 @@ MONSTERS: list[dict[str, Any]] = [
         "level": 23,
         "levelRange": "Lv.22~24",
         "region": "붉은 협곡 요새",
-        "hp": 1050,
-        "physPower": 128,
-        "magPower": 30,
-        "def": 140,
-        "agi": 19,
-        "expReward": 520,
-        "goldReward": 340,
+        "hp": 1520,
+        "physPower": 168,
+        "magPower": 40,
+        "def": 180,
+        "agi": 22,
+        "expReward": 610,
+        "goldReward": 400,
         "drops": [{"itemId": "w_steel_greatsword", "chance": 0.12}],
         "materialDrops": [
             {"materialId": "mat_magic_shard", "chance": 0.55, "min": 1, "max": 2},
@@ -3004,13 +3066,13 @@ MONSTERS: list[dict[str, Any]] = [
         "level": 32,
         "levelRange": "Lv.30~34",
         "region": "천공의 성소",
-        "hp": 2400,
-        "physPower": 175,
-        "magPower": 120,
-        "def": 210,
-        "agi": 26,
-        "expReward": 960,
-        "goldReward": 620,
+        "hp": 3600,
+        "physPower": 235,
+        "magPower": 165,
+        "def": 275,
+        "agi": 31,
+        "expReward": 1150,
+        "goldReward": 740,
         "drops": [{"itemId": "w_dawn_staff", "chance": 0.10}],
         "materialDrops": [
             {"materialId": "mat_magic_shard", "chance": 0.78, "min": 2, "max": 3},
@@ -3027,13 +3089,13 @@ MONSTERS: list[dict[str, Any]] = [
         "level": 44,
         "levelRange": "Lv.42~46",
         "region": "심연의 왕좌",
-        "hp": 3800,
-        "physPower": 230,
-        "magPower": 180,
-        "def": 255,
-        "agi": 34,
-        "expReward": 1450,
-        "goldReward": 920,
+        "hp": 5800,
+        "physPower": 315,
+        "magPower": 248,
+        "def": 340,
+        "agi": 40,
+        "expReward": 1750,
+        "goldReward": 1100,
         "drops": [{"itemId": "a_iw_plate", "chance": 0.08}],
         "materialDrops": [
             {"materialId": "mat_magic_shard", "chance": 0.85, "min": 2, "max": 4},
@@ -3051,13 +3113,13 @@ MONSTERS: list[dict[str, Any]] = [
         "levelRange": "Lv.50 (보스)",
         "isBoss": True,
         "region": "심연의 왕좌",
-        "hp": 13500,
-        "physPower": 305,
-        "magPower": 295,
-        "def": 310,
-        "agi": 44,
-        "expReward": 7800,
-        "goldReward": 4600,
+        "hp": 21500,
+        "physPower": 420,
+        "magPower": 405,
+        "def": 420,
+        "agi": 52,
+        "expReward": 9800,
+        "goldReward": 5600,
         "drops": [
             {"itemId": "w_mithril_blade", "chance": 0.14},
             {"itemId": "w_tempest_revolver", "chance": 0.14},
@@ -3322,7 +3384,7 @@ CRAFT_RECIPES: list[dict[str, Any]] = [
 
 MAX_ENHANCE_LEVEL = 15
 
-# 슬롯별 강화 +1당 고정 스탯 보너스 + 착용 장비 옵션 +8%/레벨 증폭
+# 개별 장비 강화 +1당 부위 기준 고정 스탯 보너스 + 해당 장비 옵션 +8%/레벨 증폭
 ENHANCE_LEVEL_PCT_PER_STEP = 8.0
 ENHANCE_SLOT_FLAT_BONUS: dict[str, dict[str, int]] = {
     "weapon": {"flatPhysPower": 4, "flatMagPower": 4},
@@ -3379,8 +3441,35 @@ _ADV_NODE_BY_KEY: dict[tuple[str, str, str], dict[str, Any]] = {
 }
 
 
+def split_item_ref(item_ref: str | None) -> tuple[str | None, int]:
+    """'w_iron_sword@5' -> ('w_iron_sword', 5), 'w_iron_sword' -> ('w_iron_sword', 0)."""
+    if not item_ref:
+        return None, 0
+    if "@" not in item_ref:
+        return item_ref, 0
+    base_id, raw_lv = item_ref.rsplit("@", 1)
+    try:
+        lv = max(0, min(MAX_ENHANCE_LEVEL, int(raw_lv)))
+    except ValueError:
+        lv = 0
+    return base_id or None, lv
+
+
+def make_item_ref(base_id: str, enh_level: int = 0) -> str:
+    lv = max(0, min(MAX_ENHANCE_LEVEL, int(enh_level)))
+    return f"{base_id}@{lv}" if lv > 0 else base_id
+
+
+def format_item_name(item_or_name: dict[str, Any] | str, enh_level: int = 0) -> str:
+    name = item_or_name["name"] if isinstance(item_or_name, dict) else item_or_name
+    return f"{name} +{enh_level}" if enh_level > 0 else name
+
+
 def get_equipment_by_id(item_id: str | None) -> dict[str, Any] | None:
-    return _EQUIP_BY_ID.get(item_id) if item_id else None
+    if not item_id:
+        return None
+    base_id, _ = split_item_ref(item_id)
+    return _EQUIP_BY_ID.get(base_id) if base_id else None
 
 
 def get_equipment_set_by_id(set_id: str | None) -> dict[str, Any] | None:

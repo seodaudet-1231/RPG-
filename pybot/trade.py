@@ -6,7 +6,7 @@ import time
 import uuid
 from typing import Any
 
-from .game_data import get_equipment_by_id
+from .game_data import format_item_name, get_equipment_by_id, split_item_ref
 from .storage import get_player_in_slot, set_player
 
 MAX_TRADE_LEVEL_GAP = 10
@@ -28,6 +28,10 @@ def _prune_expired() -> None:
 def get_trade(trade_id: str) -> dict[str, Any] | None:
     _prune_expired()
     return _trades.get(trade_id)
+
+
+def clear_all_trades() -> None:
+    _trades.clear()
 
 
 def cancel_trade(trade_id: str) -> None:
@@ -164,8 +168,9 @@ def add_trade_item(trade: dict[str, Any], user_id: str | int, item_id: str) -> s
         return "한 번의 거래에 최대 5개까지 올릴 수 있습니다."
     owned = player["inventory"].count(item_id)
     offered = offer_items.count(item_id)
+    _, enh = split_item_ref(item_id)
     if offered >= owned:
-        return f"가방에 남은 {item['name']}이(가) 없습니다."
+        return f"가방에 남은 {format_item_name(item, enh)}이(가) 없습니다."
     offer_items.append(item_id)
     _reset_confirmations(trade)
     return None

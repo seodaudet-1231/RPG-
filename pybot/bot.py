@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 import traceback
@@ -13,6 +14,7 @@ from discord import app_commands
 from .combat import (
     accept_pvp_invite,
     clear_active_combat,
+    clear_all_sessions,
     create_party_room,
     create_pvp_invite,
     create_solo_combat,
@@ -60,21 +62,26 @@ from .game_data import (
     STAT_POINTS_PER_LEVEL,
     STARTER_CLASS,
     find_advancement_node,
+    format_item_name,
     get_class_meta,
     get_consumable_by_id,
     get_engraving_by_id,
     get_equipment_by_id,
     is_hidden_class,
     is_rare_class,
+    split_item_ref,
 )
 from .storage import (
+    SCHEDULED_RESET_AT,
     delete_player_in_slot,
     get_account,
     get_all_players,
     get_or_create_account,
     get_player,
     get_player_in_slot,
+    get_scheduled_reset_delay,
     load_data,
+    run_scheduled_reset_if_due,
     set_player,
     set_player_in_slot,
     switch_active_slot,
@@ -84,6 +91,7 @@ from .trade import (
     add_trade_item,
     adjust_trade_gold,
     cancel_trade,
+    clear_all_trades,
     clear_trade_offer,
     confirm_trade,
     create_trade,
@@ -195,10 +203,29 @@ class FantasyRpgBot(discord.Client):
         intents = discord.Intents.default()
         super().__init__(intents=intents)
         self.tree = app_commands.CommandTree(self)
+        self._reset_task: asyncio.Task[None] | None = None
         self._register_commands()
+
+    async def _scheduled_reset_worker(self) -> None:
+        while True:
+            delay = get_scheduled_reset_delay()
+            if delay is None:
+                return
+            if delay > 0:
+                await asyncio.sleep(min(delay, 3600.0))
+                continue
+            if run_scheduled_reset_if_due():
+                clear_all_sessions()
+                clear_all_trades()
+                print(
+                    f"[저장소] 예정된 자정 초기화({SCHEDULED_RESET_AT.strftime('%Y-%m-%d %H:%M:%S KST')})를 완료했습니다."
+                )
+            return
 
     async def setup_hook(self) -> None:
         load_data()
+        if get_scheduled_reset_delay() is not None:
+            self._reset_task = asyncio.create_task(self._scheduled_reset_worker())
         guild_id = os.environ.get("DISCORD_GUILD_ID", "").strip()
         if guild_id and guild_id.isdigit():
             guild = discord.Object(id=int(guild_id))
@@ -208,6 +235,11 @@ class FantasyRpgBot(discord.Client):
         else:
             synced = await self.tree.sync()
             print(f"[동기화] 글로벌 슬래시 명령어 {len(synced)}개 등록 완료.")
+
+    async def close(self) -> None:
+        if self._reset_task is not None and not self._reset_task.done():
+            self._reset_task.cancel()
+        await super().close()
 
     async def on_ready(self) -> None:
         print(f"{self.user} 온라인 — FANTASY Python RPG 봇")
@@ -712,6 +744,7 @@ class FantasyRpgBot(discord.Client):
         if action == "equip_item" and values:
             iid = values[0]
             item = get_equipment_by_id(iid)
+            _, enh = split_item_ref(iid)
             if not item or iid not in player["inventory"]:
                 await interaction.response.send_message("해당 장비를 찾을 수 없습니다.", ephemeral=True)
                 return
@@ -731,13 +764,14 @@ class FantasyRpgBot(discord.Client):
             player["stm"] = min(d["maxStm"], max(0, int(player.get("stm", d["maxStm"]))))
             set_player(player)
             embed, view = build_equip_view(player)
-            embed.set_footer(text=f"{item['name']} 장착 완료!")
+            embed.set_footer(text=f"{format_item_name(item, enh)} 장착 완료!")
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
         if action == "sell_item" and values:
             iid = values[0]
             item = get_equipment_by_id(iid)
+            _, enh = split_item_ref(iid)
             if not item or iid not in player["inventory"]:
                 await interaction.response.send_message("판매할 장비를 찾을 수 없습니다.", ephemeral=True)
                 return
@@ -746,7 +780,7 @@ class FantasyRpgBot(discord.Client):
             player["gold"] += gain
             set_player(player)
             embed, view = build_equip_view(player)
-            embed.set_footer(text=f"{item['name']} 판매 완료! (+{gain:,} G)")
+            embed.set_footer(text=f"{format_item_name(item, enh)} 판매 완료! (+{gain:,} G)")
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
@@ -923,9 +957,13 @@ class FantasyRpgBot(discord.Client):
                 if not starter_id:
                     continue
                 cur_id = player["equipped"].get(slot)
-                if not cur_id or cur_id in default_gear:
+                cur_base, _ = split_item_ref(cur_id)
+                inv_bases = {split_item_ref(x)[0] for x in player["inventory"]}
+                if not cur_base or cur_base in default_gear:
                     player["equipped"][slot] = starter_id
-                elif cur_id != starter_id and starter_id not in player["inventory"]:
+                    if cur_id and cur_base in default_gear and cur_id != starter_id:
+                        player["inventory"].append(cur_id)
+                elif cur_base != starter_id and starter_id not in inv_bases:
                     player["inventory"].append(starter_id)
             d = compute_derived_stats(player)
             player["hp"] = d["maxHp"]
@@ -1325,7 +1363,7 @@ class FantasyRpgBot(discord.Client):
                 embed, view = build_craft_view(p)
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
-        @self.tree.command(name="강화", description="착용 부위 장비 강화 (장비 교체 시 수치 유지 · 최대 +15)")
+        @self.tree.command(name="강화", description="착용 중인 장비 강화 (장비별 개별 귀속 · 교체·거래 시 유지 · 최대 +15)")
         async def cmd_enhance(interaction: discord.Interaction) -> None:
             p = await self._require_player(interaction)
             if p:
