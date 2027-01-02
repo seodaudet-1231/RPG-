@@ -28,7 +28,7 @@ from .game_data import (
     split_item_ref,
 )
 
-_REMOVED_RARE_CLASS_IDS = {"rune_knight", "windrunner", "chronomancer", "bard"}
+_REMOVED_RARE_CLASS_IDS = {"rune_knight", "windrunner", "chronomancer", "bard", "gambler"}
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PLAYERS_FILE = DATA_DIR / "players.json"
@@ -55,6 +55,12 @@ def _promote_raw(raw: dict[str, Any], new_meta: dict[str, Any]) -> None:
     raw["advancementTier1"] = None
     raw["advancementTier2"] = None
     raw["advancementTier3"] = None
+    if new_meta["id"] == "golem":
+        refund = invested.get("physAtk", 0) + invested.get("magAtk", 0)
+        if refund > 0:
+            raw["statPoints"] = int(raw.get("statPoints", 0)) + refund
+        invested["physAtk"] = 0
+        invested["magAtk"] = 0
     raw["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
 
 
@@ -104,6 +110,7 @@ def _normalize_player(
         "predatorStacks",
         "brawlerStacks",
         "brawlerUnarmedKills",
+        "knightGolemKills",
         "adventurerDeaths",
     ):
         if key not in rec:
@@ -143,6 +150,13 @@ def _normalize_player(
             and int(rec.get("berserkerPvpWinStreak", 0)) >= HIDDEN_UNLOCK_REQ["predator_pvp_streak"]
         ):
             _promote_raw(raw, PREDATOR_CLASS)
+            return raw, True
+        if (
+            raw.get("classId") == "warrior"
+            and raw.get("advancementTier2") == "war_t2_knight"
+            and int(rec.get("knightGolemKills", 0)) >= HIDDEN_UNLOCK_REQ["golem_knight_kills"]
+        ):
+            _promote_raw(raw, get_class_meta("golem"))
             return raw, True
     return raw, changed
 

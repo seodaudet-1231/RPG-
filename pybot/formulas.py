@@ -345,11 +345,14 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
         hp_pct += 15.0
 
     # 대마도사 / 고행자 등 유리몸·약체 전직 페널티 안전 하한선
-    eff_def = max(0, round(total["def"] * (1.0 + def_pct / 100.0)))
-    max_hp = max(35, round((80 + total["vit"] * 14 + player["level"] * 10 + flat_hp) * (1.0 + hp_pct / 100.0)))
+    is_golem = cid == "golem"
+    vit_mult = 1.5 if is_golem else 1.0
+    def_mult = 1.5 if is_golem else 1.0
+    eff_def = max(0, round(total["def"] * def_mult * (1.0 + def_pct / 100.0)))
+    max_hp = max(35, round((80 + total["vit"] * 14 * vit_mult + player["level"] * 10 + flat_hp) * (1.0 + hp_pct / 100.0)))
     max_stm = max(25, round((40 + total["stm"] * 6 + player["level"] * 3 + flat_stm) * (1.0 + stm_pct / 100.0)))
-    phys_power = max(1, round((total["physAtk"] * 2 + player["level"] * 2 + flat_phys) * (1.0 + phys_pct / 100.0)))
-    mag_power = max(1, round((total["magAtk"] * 2 + player["level"] * 2 + flat_mag) * (1.0 + mag_pct / 100.0)))
+    phys_power = 0 if is_golem else max(1, round((total["physAtk"] * 2 + player["level"] * 2 + flat_phys) * (1.0 + phys_pct / 100.0)))
+    mag_power = 0 if is_golem else max(1, round((total["magAtk"] * 2 + player["level"] * 2 + flat_mag) * (1.0 + mag_pct / 100.0)))
     dr = calc_damage_reduction(eff_def)
 
     return {
@@ -412,6 +415,7 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
             "predatorStacks": 0,
             "brawlerStacks": 0,
             "brawlerUnarmedKills": 0,
+            "knightGolemKills": 0,
             "adventurerDeaths": 0,
         },
     }
@@ -440,6 +444,8 @@ def _base_combatant_status() -> dict[str, Any]:
         "guardTurns": 0,
         "dmgReduceTurns": 0,
         "dmgReducePct": 0,
+        "storeBlockedPct": 0,
+        "storedOffenseDamage": 0,
         "atkDownTurns": 0,
         "atkDownPct": 0,
         "defDownTurns": 0,
@@ -455,6 +461,8 @@ def _base_combatant_status() -> dict[str, Any]:
         "tornSoulTurns": 0,
         "nextAtkModPct": 0,
         "goldBonusPct": 0.0,
+        "critImmune": False,
+        "statusImmune": False,
         "cooldowns": {},
     }
 
@@ -470,7 +478,12 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
     lifesteal_bonus = float(eng["lifestealBonusPct"]) + (12.0 if cid == "undead" else 0.0)
     undying = bool(eng["undying"]) or (cid == "undead")
     ignore_def_bonus = float(eng["ignoreDefBonusPct"]) + (10.0 if cid == "pirate" else 0.0)
-    regen_pct = float(eng["regenPct"]) + (6.0 if cid == "saint" else 0.0) + (4.0 if cid == "pirate" else 0.0)
+    regen_pct = (
+        float(eng["regenPct"])
+        + (6.0 if cid == "saint" else 0.0)
+        + (4.0 if cid == "pirate" else 0.0)
+        + (7.5 if cid == "golem" else 0.0)
+    )
     status_proc_bonus = 0.20 if cid == "shaman" else 0.0
     unarmed = all(not (player.get("equipped") or {}).get(s) for s in EQUIP_SLOTS)
     unit = {
@@ -527,6 +540,8 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
     }
     unit.update(_base_combatant_status())
     unit["goldBonusPct"] = 30.0 if cid == "pirate" else 0.0
+    unit["critImmune"] = cid == "golem"
+    unit["statusImmune"] = cid == "golem"
     if unit["startShieldPct"] > 0:
         unit["shield"] = max(1, round(d["maxHp"] * (unit["startShieldPct"] / 100.0)))
     return unit
@@ -625,6 +640,7 @@ def resolve_damage(
     attacker_dmg_buff_pct: float = 0,
     multiplier: float = 1.0,
     force_crit: bool = False,
+    target_crit_immune: bool = False,
 ) -> dict[str, Any]:
     if target_dodge_pct > 0 and random.random() * 100 < target_dodge_pct:
         return {"dodged": True, "damage": 0, "isCrit": False, "reductionPct": 0.0}
@@ -633,7 +649,7 @@ def resolve_damage(
     reduction = calc_damage_reduction(eff_def)
     variance = 0.92 + random.random() * 0.16
 
-    is_crit = True if force_crit else (random.random() * 100 < min(95.0, crit_chance + extra_crit_chance))
+    is_crit = False if target_crit_immune else (True if force_crit else (random.random() * 100 < min(95.0, crit_chance + extra_crit_chance)))
 
     atk_factor = max(0.25, 1.0 - attacker_atk_down_pct / 100.0)
     vuln_factor = 1.0 + target_vuln_pct / 100.0
@@ -690,6 +706,10 @@ def apply_damage_with_mitigation(target: dict[str, Any], incoming_damage: int) -
 
     target["dmgTakenThisTurn"] = target.get("dmgTakenThisTurn", 0) + hp_lost
 
+    if target.get("storeBlockedPct", 0) > 0 and total_blocked > 0:
+        stored = round(total_blocked * (float(target["storeBlockedPct"]) / 100.0))
+        target["storedOffenseDamage"] = int(target.get("storedOffenseDamage", 0)) + stored
+
     return {
         "hpLost": hp_lost,
         "absorbedByShield": absorbed,
@@ -719,24 +739,63 @@ def _promote_player_record_hidden(player: dict[str, Any], new_meta: dict[str, An
     player["advancementTier1"] = None
     player["advancementTier2"] = None
     player["advancementTier3"] = None
+    if new_meta["id"] == "golem":
+        refund = invested.get("physAtk", 0) + invested.get("magAtk", 0)
+        if refund > 0:
+            player["statPoints"] = int(player.get("statPoints", 0)) + refund
+        invested["physAtk"] = 0
+        invested["magAtk"] = 0
     player["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
 
 
 def admin_set_player_class(player: dict[str, Any], class_id: str) -> tuple[bool, str, str]:
-    """관리자용 강제 직업 변경 (기본·1차·희귀 직업만 허용, 히든 불가)."""
-    valid_map = {c["id"]: c for c in get_all_classes()}
-    new_meta = valid_map.get(class_id)
-    if not new_meta:
-        return False, "", "존재하지 않는 직업 ID입니다."
-    if is_hidden_class(class_id):
-        return False, "", "히든 직업은 `/직업변경`으로 부여할 수 없습니다. (기본·1차·희귀 직업만 가능)"
-    old_meta = get_class_meta(player.get("classId"))
-    old_name = old_meta["name"]
-    _promote_player_record_hidden(player, new_meta)
-    d = compute_derived_stats(player)
-    player["hp"] = d["maxHp"]
-    player["stm"] = d["maxStm"]
-    return True, old_name, new_meta["name"]
+    """관리자용 강제 직업 변경 (기본·1차·2차·희귀·히든 전체 허용)."""
+    key = (class_id or "").strip()
+    old_name = get_display_class_name(player)
+    all_classes = get_all_classes()
+    valid_map = {c["id"]: c for c in all_classes}
+
+    # 1) 기본·1차·희귀·히든 직업 ID 매칭
+    new_meta = valid_map.get(key)
+    if new_meta:
+        _promote_player_record_hidden(player, new_meta)
+        d = compute_derived_stats(player)
+        player["hp"] = d["maxHp"]
+        player["stm"] = d["maxStm"]
+        return True, old_name, new_meta["name"]
+
+    # 2) 2차 전직 노드 ID 매칭
+    for parent in all_classes:
+        tier2_nodes = (parent.get("advancements") or {}).get("tier2") or []
+        for node in tier2_nodes:
+            if node.get("id") == key:
+                _promote_player_record_hidden(player, parent)
+                player["advancementTier2"] = node["id"]
+                d = compute_derived_stats(player)
+                player["hp"] = d["maxHp"]
+                player["stm"] = d["maxStm"]
+                return True, old_name, f"{node['name']} ({parent['name']} 2차)"
+
+    # 3) 이름으로 직접 입력한 경우 보조 매칭
+    for c in all_classes:
+        if c.get("name") == key:
+            _promote_player_record_hidden(player, c)
+            d = compute_derived_stats(player)
+            player["hp"] = d["maxHp"]
+            player["stm"] = d["maxStm"]
+            return True, old_name, c["name"]
+    for parent in all_classes:
+        tier2_nodes = (parent.get("advancements") or {}).get("tier2") or []
+        for node in tier2_nodes:
+            if node.get("name") == key:
+                _promote_player_record_hidden(player, parent)
+                player["advancementTier2"] = node["id"]
+                d = compute_derived_stats(player)
+                player["hp"] = d["maxHp"]
+                player["stm"] = d["maxStm"]
+                return True, old_name, f"{node['name']} ({parent['name']} 2차)"
+
+    return False, "", "존재하지 않는 직업 ID입니다."
 
 
 def _can_promote_to_hidden(player: dict[str, Any]) -> bool:
@@ -800,6 +859,13 @@ def ensure_hidden_promotions(player: dict[str, Any]) -> bool:
         and int(rec.get("berserkerPvpWinStreak", 0)) >= HIDDEN_UNLOCK_REQ["predator_pvp_streak"]
     ):
         _promote_player_record_hidden(player, PREDATOR_CLASS)
+        return True
+    if (
+        player.get("classId") == "warrior"
+        and player.get("advancementTier2") == "war_t2_knight"
+        and int(rec.get("knightGolemKills", 0)) >= HIDDEN_UNLOCK_REQ["golem_knight_kills"]
+    ):
+        _promote_player_record_hidden(player, get_class_meta("golem"))
         return True
     return False
 

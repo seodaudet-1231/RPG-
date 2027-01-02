@@ -896,7 +896,8 @@ def _add_skill_buttons(
     skills = [s for s in (ally.get("skills") or []) if s][:8]
     # 행 0: 기본 공격 + 방어 + 스킬 0..2 (최대 5개)
     view.add_item(discord.ui.Button(custom_id=f"{custom_prefix}attack", label="기본 공격 (+6)", style=discord.ButtonStyle.primary, row=0))
-    view.add_item(discord.ui.Button(custom_id=f"{custom_prefix}guard", label="방어 (-40%·+12)", style=discord.ButtonStyle.secondary, row=0))
+    if ally.get("classId") != "golem":
+        view.add_item(discord.ui.Button(custom_id=f"{custom_prefix}guard", label="방어 (-40%·+12)", style=discord.ButtonStyle.secondary, row=0))
     for i, sk in enumerate(skills):
         row = 0 if i < 3 else 1
         cd = ally["cooldowns"].get(sk["id"], 0)
@@ -905,7 +906,9 @@ def _add_skill_buttons(
         red = float(ally.get("stmCostReducePct", 0.0))
         stm_cost = max(1, round(raw_cost * max(0.0, 1.0 - red / 100.0))) if raw_cost > 0 and red > 0 else raw_cost
         disabled = is_tbd or cd > 0 or ally["stm"] < stm_cost
-        label = sk["name"] if is_tbd else f"{sk['name']} ({stm_cost}{f'·{cd}T' if cd > 0 else ''})"
+        stored_val = int(ally.get("storedOffenseDamage", 0))
+        extra_tag = f"[{stored_val}]" if sk.get("kind") == "golem_offense" and stored_val > 0 else ""
+        label = sk["name"] if is_tbd else f"{sk['name']}{extra_tag} ({stm_cost}{f'·{cd}T' if cd > 0 else ''})"
         view.add_item(
             discord.ui.Button(
                 custom_id=f"{custom_prefix}skill_{sk['id']}",
@@ -987,6 +990,7 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
             f"버프{a['buffTurns']}T" if a.get("buffTurns", 0) > 0 else None,
             "카운터" if a.get("reflectTurns", 0) > 0 else None,
             f"피감{a['dmgReducePct']}%" if a.get("dmgReduceTurns", 0) > 0 else None,
+            f"저장:{a['storedOffenseDamage']}" if a.get("storedOffenseDamage", 0) > 0 else None,
         ]
         tag_str = " · ".join(t for t in tags if t)
         ready = (
@@ -1062,7 +1066,7 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
 def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View | None]:
     status = result["status"]
     reason_map = {
-        "도박사": "히든이 아닌 직업으로 정확히 777 피해 달성",
+        "골렘": "기사로 잊혀진 골렘 25회 처치",
         "성자": "신성의 대리인 처치",
         "주술사": "흑마법사 체력 5% 미만 보스 처치",
         "독왕": "사냥꾼 중독 100회 달성",
@@ -1483,6 +1487,8 @@ def _unit_tags_str(u: dict[str, Any]) -> str:
         f"방깎-{u['defDownPct']}%" if u.get("defDownTurns", 0) > 0 else None,
         f"공깎-{u['atkDownPct']}%" if u.get("atkDownTurns", 0) > 0 else None,
         f"버프{u['buffTurns']}T" if u.get("buffTurns", 0) > 0 else None,
+        f"피감{u['dmgReducePct']}%" if u.get("dmgReduceTurns", 0) > 0 else None,
+        f"저장:{u['storedOffenseDamage']}" if u.get("storedOffenseDamage", 0) > 0 else None,
     ]
     return " · ".join(t for t in tags if t)
 
@@ -1518,7 +1524,8 @@ def build_pvp_action_picker_view(session: dict[str, Any], fighter: dict[str, Any
     view = _new_view()
     prefix = f"pvpc:{session['id']}:act:"
     view.add_item(discord.ui.Button(custom_id=f"{prefix}attack", label="기본 공격 (+6)", style=discord.ButtonStyle.primary, row=0))
-    view.add_item(discord.ui.Button(custom_id=f"{prefix}guard", label="방어 (-40%·+12)", style=discord.ButtonStyle.secondary, row=0))
+    if fighter.get("classId") != "golem":
+        view.add_item(discord.ui.Button(custom_id=f"{prefix}guard", label="방어 (-40%·+12)", style=discord.ButtonStyle.secondary, row=0))
     for i, sk in enumerate((fighter.get("skills") or [])[:6]):
         row = 0 if i < 3 else 1
         cd = fighter["cooldowns"].get(sk["id"], 0)

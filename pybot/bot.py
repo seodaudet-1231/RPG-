@@ -186,6 +186,8 @@ def _edit_kwargs(embed: discord.Embed, view: discord.ui.View | None) -> dict[str
 def allocate_stat(player: dict[str, Any], key: str, amount: int) -> str | None:
     if key not in STAT_META:
         return "올바른 스탯 항목이 아닙니다."
+    if player.get("classId") == "golem" and key in ("physAtk", "magAtk"):
+        return "골렘([부동(不動)])은 물리/마법 공격 스탯에 투자할 수 없습니다."
     if amount <= 0:
         return "투자 수치는 1 이상이어야 합니다."
     if player["statPoints"] < amount:
@@ -1413,20 +1415,31 @@ class FantasyRpgBot(discord.Client):
             embed, view = build_trade_invite_view(trade)
             await interaction.response.send_message(content=f"{상대.mention}", **_send_kwargs(embed, view))
 
-        _rarity_tags = {"rare": "[희귀] "}
-        _class_choices = [
-            app_commands.Choice(
-                name=f"{_rarity_tags.get(get_class_rarity(c['id']), '')}{c['name']}",
-                value=c["id"],
-            )
-            for c in get_all_classes()
-            if not is_hidden_class(c["id"])
-        ]
+        _rarity_tags = {"rare": "[희귀] ", "hidden": "[히든] "}
+        _admin_class_options: list[tuple[str, str]] = []
+        for c in get_all_classes():
+            tag = _rarity_tags.get(get_class_rarity(c["id"]), "")
+            _admin_class_options.append((f"{tag}{c['name']}", c["id"]))
+        for c in get_all_classes():
+            for node in (c.get("advancements") or {}).get("tier2") or []:
+                _admin_class_options.append((f"[2차] {node['name']} ({c['name']})", node["id"]))
 
-        @self.tree.command(name="직업변경", description="[관리자] 대상 유저의 직업 변경 (기본·1차·희귀)")
+        async def _class_autocomplete(
+            interaction: discord.Interaction,
+            current: str,
+        ) -> list[app_commands.Choice[str]]:
+            q = (current or "").strip().lower()
+            matched = [
+                app_commands.Choice(name=label[:100], value=cid)
+                for label, cid in _admin_class_options
+                if not q or q in label.lower() or q in cid.lower()
+            ]
+            return matched[:25]
+
+        @self.tree.command(name="직업변경", description="[관리자] 대상 유저의 직업 변경 (기본·1차·2차·희귀·히든)")
         @app_commands.default_permissions(administrator=True)
-        @app_commands.describe(유저="직업을 바꿀 대상 유저", 직업="변경할 직업", 슬롯="변경할 캐릭터 슬롯 (미입력 시 현재 활성 슬롯)")
-        @app_commands.choices(직업=_class_choices)
+        @app_commands.describe(유저="직업을 바꿀 대상 유저", 직업="변경할 직업 (자동완성 지원)", 슬롯="변경할 캐릭터 슬롯 (미입력 시 현재 활성 슬롯)")
+        @app_commands.autocomplete(직업=_class_autocomplete)
         async def cmd_admin_set_class(
             interaction: discord.Interaction,
             유저: discord.Member,
