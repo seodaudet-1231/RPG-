@@ -13,6 +13,7 @@ from discord import app_commands
 
 from .combat import (
     accept_pvp_invite,
+    accept_spirit_lake,
     clear_active_combat,
     clear_all_sessions,
     create_party_room,
@@ -21,6 +22,7 @@ from .combat import (
     cycle_combat_target,
     decline_pvp_invite,
     delete_party_room,
+    dismiss_spirit_lake,
     fill_party_with_ai,
     flee_session,
     forfeit_pvp_session,
@@ -58,6 +60,7 @@ from .game_data import (
     HIDDEN_CLASS_IDS,
     MAX_CHARACTER_SLOTS,
     MONSTERS,
+    SPIRIT_ELEMENTS,
     START_STAT_POINTS,
     STAT_META,
     STAT_POINTS_PER_LEVEL,
@@ -102,11 +105,21 @@ from .trade import (
     get_trade_player,
     has_active_trade,
 )
+from .spirits import (
+    contract_new_spirit,
+    ensure_spiritist_fields,
+    generate_spirit_skill_with_ai,
+    promote_spirit,
+    release_spirit,
+    rename_spirit,
+    train_spirit,
+)
 from .ui import (
     build_advancement_view,
     build_classes_view,
     build_combat_view,
     build_craft_view,
+    build_drop_table_view,
     build_dungeon_lobby_view,
     build_dungeon_picker_view,
     build_enhance_view,
@@ -127,6 +140,8 @@ from .ui import (
     build_skills_view,
     build_slot_delete_confirm_view,
     build_slot_view,
+    build_spirit_release_confirm_view,
+    build_spirits_view,
     build_stat_reset_confirm_view,
     build_stats_view,
     build_status_view,
@@ -175,6 +190,206 @@ class _ShopQtyModal(discord.ui.Modal, title="구매 수량 입력"):
             await interaction.response.send_message(**_edit_kwargs(embed, view), ephemeral=True)
 
 
+def toggle_item_lock(player: dict[str, Any], item_ref: str) -> tuple[bool, str]:
+    """가방 내 해당 장비의 잠금 상태를 토글한다. (거래·판매·일괄판매 보호)"""
+    inv = player.get("inventory") or []
+    owned = inv.count(item_ref)
+    if owned <= 0:
+        return False, "가방에 없는 장비입니다."
+    item = get_equipment_by_id(item_ref)
+    _, enh = split_item_ref(item_ref)
+    name = format_item_name(item, enh) if item else item_ref
+    locks = player.setdefault("lockedItems", [])
+    if item_ref in locks:
+        player["lockedItems"] = [x for x in locks if x != item_ref]
+        return True, f"🔓 {name} 잠금 해제 완료!"
+    locks.extend([item_ref] * owned)
+    return True, f"🔒 {name} ({owned}개) 잠금 완료! (판매·거래 보호)"
+
+
+def bulk_sell_by_level(
+    player: dict[str, Any],
+    max_level: int,
+    *,
+    include_enhanced: bool = False,
+) -> tuple[int, int, int, int]:
+    """가방 내 max_level 이하 장비를 일괄 판매한다. (착용 장비·잠금 장비 제외, 기본 강화 장비 보호)"""
+    kept: list[str] = []
+    sold_count = 0
+    total_gold = 0
+    skipped_enh = 0
+    skipped_locked = 0
+    lock_pool: dict[str, int] = {}
+    for lid in player.get("lockedItems") or []:
+        lock_pool[lid] = lock_pool.get(lid, 0) + 1
+    for iid in list(player.get("inventory") or []):
+        item = get_equipment_by_id(iid)
+        _, enh = split_item_ref(iid)
+        if lock_pool.get(iid, 0) > 0:
+            lock_pool[iid] -= 1
+            kept.append(iid)
+            if item and int(item.get("levelReq", 1)) <= max_level:
+                skipped_locked += 1
+            continue
+        if item and int(item.get("levelReq", 1)) <= max_level:
+            if enh > 0 and not include_enhanced:
+                kept.append(iid)
+                skipped_enh += 1
+                continue
+            sold_count += 1
+            total_gold += round(item["price"] * 0.5)
+        else:
+            kept.append(iid)
+    player["inventory"] = kept
+    player["gold"] = int(player.get("gold", 0)) + total_gold
+    return sold_count, total_gold, skipped_enh, skipped_locked
+
+
+def _format_bulk_sell_summary(
+    max_level: int,
+    sold_count: int,
+    total_gold: int,
+    skipped_enh: int,
+    skipped_locked: int = 0,
+) -> str:
+    skips = []
+    if skipped_locked > 0:
+        skips.append(f"잠금 장비 {skipped_locked}개")
+    if skipped_enh > 0:
+        skips.append(f"강화 장비 {skipped_enh}개")
+    skip_txt = f" ({', '.join(skips)} 제외)" if skips else ""
+    if sold_count <= 0:
+        if skips:
+            return f"Lv.{max_level} 이하 판매 대상이 없습니다.{skip_txt}"
+        return f"Lv.{max_level} 이하 판매할 장비가 가방에 없습니다."
+    return f"Lv.{max_level} 이하 장비 {sold_count}개 일괄 판매 완료! (+{total_gold:,} G){skip_txt}"
+
+
+class _BulkSellModal(discord.ui.Modal, title="장비 일괄 판매"):
+    level_input = discord.ui.TextInput(
+        label="판매할 최대 장비 레벨 (n렙 이하)",
+        placeholder="예: 10, 15, 20",
+        max_length=3,
+        required=True,
+    )
+    include_enh_input = discord.ui.TextInput(
+        label="강화 장비 포함 여부 (포함 / 제외)",
+        default="제외",
+        placeholder="제외 또는 포함",
+        max_length=6,
+        required=False,
+    )
+
+    def __init__(self, owner_id: str) -> None:
+        super().__init__()
+        self.owner_id = owner_id
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if str(interaction.user.id) != self.owner_id:
+            await interaction.response.send_message("본인의 장비 메뉴만 조작할 수 있습니다.", ephemeral=True)
+            return
+        raw_lv = (self.level_input.value or "").strip()
+        if not raw_lv.isdigit() or not (1 <= int(raw_lv) <= 50):
+            await interaction.response.send_message("1~50 사이의 레벨 숫자를 입력해 주세요.", ephemeral=True)
+            return
+        max_lv = int(raw_lv)
+        raw_enh = (self.include_enh_input.value or "").strip().lower()
+        include_enh = raw_enh in ("포함", "y", "yes", "true", "1", "o")
+        player = get_player(self.owner_id)
+        if not player:
+            await interaction.response.send_message("캐릭터 정보를 찾을 수 없습니다.", ephemeral=True)
+            return
+        sold, gain, skipped_enh, skipped_locked = bulk_sell_by_level(player, max_lv, include_enhanced=include_enh)
+        if sold > 0:
+            set_player(player)
+        embed, view = build_equip_view(player)
+        embed.set_footer(text=_format_bulk_sell_summary(max_lv, sold, gain, skipped_enh, skipped_locked))
+        if interaction.message is not None:
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+        else:
+            await interaction.response.send_message(**_edit_kwargs(embed, view), ephemeral=True)
+
+
+class _SpiritRenameModal(discord.ui.Modal, title="정령 이름 짓기"):
+    name_input = discord.ui.TextInput(
+        label="새 정령 이름 (1~16자)",
+        placeholder="예: 이그니스, 설화, 천둥이",
+        max_length=16,
+        required=True,
+    )
+
+    def __init__(self, owner_id: str, spirit_id: str, current_name: str = "") -> None:
+        super().__init__()
+        self.owner_id = owner_id
+        self.spirit_id = spirit_id
+        if current_name:
+            self.name_input.default = current_name[:16]
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if str(interaction.user.id) != self.owner_id:
+            await interaction.response.send_message("본인의 정령만 이름을 바꿀 수 있습니다.", ephemeral=True)
+            return
+        player = get_player(self.owner_id)
+        if not player:
+            await interaction.response.send_message("캐릭터 정보를 찾을 수 없습니다.", ephemeral=True)
+            return
+        ok, msg = rename_spirit(player, self.spirit_id, self.name_input.value)
+        if not ok:
+            await interaction.response.send_message(msg, ephemeral=True)
+            return
+        set_player(player)
+        embed, view = build_spirits_view(player, selected_id=self.spirit_id, feedback=msg)
+        if interaction.message is not None:
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+        else:
+            await interaction.response.send_message(**_edit_kwargs(embed, view), ephemeral=True)
+
+
+class _SpiritSkillAIModal(discord.ui.Modal, title="스킬 개화"):
+    desc_input = discord.ui.TextInput(
+        label="원하는 스킬 설명 (3~250자)",
+        style=discord.TextStyle.paragraph,
+        placeholder="예: 적 전체를 휩쓰는 2연타 폭풍 참격으로 깊은 출혈을 남기는 스킬",
+        min_length=3,
+        max_length=250,
+        required=True,
+    )
+
+    def __init__(self, owner_id: str, spirit_id: str, spirit_name: str = "") -> None:
+        super().__init__()
+        self.owner_id = owner_id
+        self.spirit_id = spirit_id
+        if spirit_name:
+            self.title = f"스킬 개화 — {spirit_name}"[:45]
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if str(interaction.user.id) != self.owner_id:
+            await interaction.response.send_message("본인의 정령 스킬만 제작할 수 있습니다.", ephemeral=True)
+            return
+        await interaction.response.defer(thinking=True, ephemeral=True)
+        player = get_player(self.owner_id)
+        if not player:
+            await interaction.followup.send("캐릭터 정보를 찾을 수 없습니다.", ephemeral=True)
+            return
+        ok, msg, _ = await asyncio.to_thread(
+            generate_spirit_skill_with_ai,
+            player,
+            self.spirit_id,
+            self.desc_input.value,
+        )
+        if not ok:
+            await interaction.followup.send(msg, ephemeral=True)
+            return
+        set_player(player)
+        embed, view = build_spirits_view(player, selected_id=self.spirit_id, feedback=msg)
+        if interaction.message is not None:
+            try:
+                await interaction.message.edit(embed=embed, view=view)
+            except Exception:
+                pass
+        await interaction.followup.send(**_send_kwargs(embed, view), ephemeral=True)
+
+
 def _send_kwargs(embed: discord.Embed, view: discord.ui.View | None) -> dict[str, Any]:
     return {"embed": embed, "view": view} if view is not None else {"embed": embed}
 
@@ -186,8 +401,8 @@ def _edit_kwargs(embed: discord.Embed, view: discord.ui.View | None) -> dict[str
 def allocate_stat(player: dict[str, Any], key: str, amount: int) -> str | None:
     if key not in STAT_META:
         return "올바른 스탯 항목이 아닙니다."
-    if player.get("classId") == "golem" and key in ("physAtk", "magAtk"):
-        return "골렘([부동(不動)])은 물리/마법 공격 스탯에 투자할 수 없습니다."
+    if player.get("classId") == "golem" and key in ("physAtk", "magAtk", "stm"):
+        return "골렘([부동(不動)])은 물리/마법 공격 및 기력 스탯에 투자할 수 없습니다. (기력은 체력으로 전환됩니다)"
     if amount <= 0:
         return "투자 수치는 1 이상이어야 합니다."
     if player["statPoints"] < amount:
@@ -777,8 +992,13 @@ class FantasyRpgBot(discord.Client):
             iid = values[0]
             item = get_equipment_by_id(iid)
             _, enh = split_item_ref(iid)
-            if not item or iid not in player["inventory"]:
+            owned = player["inventory"].count(iid)
+            if not item or owned <= 0:
                 await interaction.response.send_message("판매할 장비를 찾을 수 없습니다.", ephemeral=True)
+                return
+            locked_cnt = (player.get("lockedItems") or []).count(iid)
+            if owned - locked_cnt <= 0:
+                await interaction.response.send_message("🔒 잠금된 장비입니다. 먼저 잠금을 해제해 주세요.", ephemeral=True)
                 return
             gain = round(item["price"] * 0.5)
             player["inventory"].remove(iid)
@@ -787,6 +1007,21 @@ class FantasyRpgBot(discord.Client):
             embed, view = build_equip_view(player)
             embed.set_footer(text=f"{format_item_name(item, enh)} 판매 완료! (+{gain:,} G)")
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "toggle_lock" and values:
+            ok, msg = toggle_item_lock(player, values[0])
+            if not ok:
+                await interaction.response.send_message(msg, ephemeral=True)
+                return
+            set_player(player)
+            embed, view = build_equip_view(player)
+            embed.set_footer(text=msg)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action == "bulk_sell_modal":
+            await interaction.response.send_modal(_BulkSellModal(owner_id))
             return
 
         if action == "unequip_all":
@@ -1119,6 +1354,129 @@ class FantasyRpgBot(discord.Client):
             await interaction.response.edit_message(**_edit_kwargs(embed, view))
             return
 
+        if action == "lake_enter":
+            ok, msg, awakened = accept_spirit_lake(owner_id)
+            if not ok or not awakened:
+                await interaction.response.send_message(msg, ephemeral=True)
+                return
+            embed = discord.Embed(
+                color=COLORS["success"],
+                title="🌊 정령의 호수 — 정령사 각성!",
+                description=msg,
+            )
+            await interaction.response.edit_message(embed=embed, view=None)
+            return
+
+        if action == "lake_skip":
+            dismiss_spirit_lake(owner_id)
+            embed = discord.Embed(
+                color=COLORS["neutral"],
+                title="정령의 호수를 지나쳤습니다",
+                description="신비한 호수가 잔잔히 안개 속으로 사라졌습니다. 마법사 계열로 사냥하면 다시 마주칠 수 있습니다.",
+            )
+            await interaction.response.edit_message(embed=embed, view=None)
+            return
+
+        if action == "open_spirits":
+            if player.get("classId") != "spiritist":
+                await interaction.response.send_message("정령사 전용 메뉴입니다.", ephemeral=True)
+                return
+            if ensure_spiritist_fields(player):
+                set_player(player)
+            embed, view = build_spirits_view(player)
+            await interaction.response.edit_message(**_edit_kwargs(embed, view))
+            return
+
+        if action in (
+            "spirit_pick",
+            "spirit_contract",
+            "spirit_rename_modal",
+            "spirit_skill_modal",
+            "spirit_train",
+            "spirit_promote",
+            "spirit_release_ask",
+            "spirit_release_confirm",
+            "spirit_release_cancel",
+        ):
+            if player.get("classId") != "spiritist":
+                await interaction.response.send_message("정령사만 사용할 수 있는 기능입니다.", ephemeral=True)
+                return
+            if ensure_spiritist_fields(player):
+                set_player(player)
+            if action == "spirit_pick" and values:
+                embed, view = build_spirits_view(player, selected_id=values[0])
+                await interaction.response.edit_message(**_edit_kwargs(embed, view))
+                return
+            if action == "spirit_contract":
+                ok, msg, sp = contract_new_spirit(player)
+                if not ok:
+                    await interaction.response.send_message(msg, ephemeral=True)
+                    return
+                set_player(player)
+                embed, view = build_spirits_view(player, selected_id=sp["id"] if sp else None, feedback=msg)
+                await interaction.response.edit_message(**_edit_kwargs(embed, view))
+                return
+            if action == "spirit_rename_modal":
+                sp = next((x for x in (player.get("spirits") or []) if x.get("id") == param), None)
+                if not sp:
+                    await interaction.response.send_message("이름을 바꿀 정령을 찾을 수 없습니다.", ephemeral=True)
+                    return
+                await interaction.response.send_modal(_SpiritRenameModal(owner_id, param, sp.get("name", "")))
+                return
+            if action == "spirit_skill_modal":
+                sp = next((x for x in (player.get("spirits") or []) if x.get("id") == param), None)
+                if not sp:
+                    await interaction.response.send_message("스킬을 만들 정령을 찾을 수 없습니다.", ephemeral=True)
+                    return
+                if int(sp.get("skillDesignCharges", 0)) <= 0:
+                    await interaction.response.send_message(
+                        "남은 스킬 개화 횟수가 없습니다. 정령 계약, 승급, 또는 5레벨 성장마다 1회 충전됩니다.",
+                        ephemeral=True,
+                    )
+                    return
+                el_name = SPIRIT_ELEMENTS.get(sp.get("element", "fire"), SPIRIT_ELEMENTS["fire"])["name"]
+                await interaction.response.send_modal(_SpiritSkillAIModal(owner_id, param, f"{sp.get('name', '정령')} ({el_name})"))
+                return
+            if action == "spirit_train":
+                ok, msg = train_spirit(player, param)
+                if not ok:
+                    await interaction.response.send_message(msg, ephemeral=True)
+                    return
+                set_player(player)
+                embed, view = build_spirits_view(player, selected_id=param, feedback=msg)
+                await interaction.response.edit_message(**_edit_kwargs(embed, view))
+                return
+            if action == "spirit_promote":
+                ok, msg = promote_spirit(player, param)
+                if not ok:
+                    await interaction.response.send_message(msg, ephemeral=True)
+                    return
+                set_player(player)
+                embed, view = build_spirits_view(player, selected_id=param, feedback=msg)
+                await interaction.response.edit_message(**_edit_kwargs(embed, view))
+                return
+            if action == "spirit_release_ask":
+                sp = next((x for x in (player.get("spirits") or []) if x.get("id") == param), None)
+                if not sp:
+                    await interaction.response.send_message("방생할 정령을 찾을 수 없습니다.", ephemeral=True)
+                    return
+                embed, view = build_spirit_release_confirm_view(player, sp)
+                await interaction.response.edit_message(**_edit_kwargs(embed, view))
+                return
+            if action == "spirit_release_cancel":
+                embed, view = build_spirits_view(player, selected_id=param if param != "none" else None)
+                await interaction.response.edit_message(**_edit_kwargs(embed, view))
+                return
+            if action == "spirit_release_confirm":
+                ok, msg = release_spirit(player, param)
+                if not ok:
+                    await interaction.response.send_message(msg, ephemeral=True)
+                    return
+                set_player(player)
+                embed, view = build_spirits_view(player, feedback=msg)
+                await interaction.response.edit_message(**_edit_kwargs(embed, view))
+                return
+
         await interaction.response.send_message("이미 만료되었거나 지원하지 않는 버튼입니다.", ephemeral=True)
 
     async def on_interaction(self, interaction: discord.Interaction) -> None:
@@ -1138,9 +1496,13 @@ class FantasyRpgBot(discord.Client):
                 await self._handle_pvp_invite_button(interaction, custom_id)
             elif custom_id.startswith("trd:"):
                 await self._handle_trade_button(interaction, custom_id)
+            elif custom_id.startswith("dex:"):
+                cat = custom_id.split(":", 1)[1]
+                embed, view = build_drop_table_view(cat)
+                await interaction.response.edit_message(**_edit_kwargs(embed, view))
             elif custom_id.startswith("rpg:"):
                 await self._handle_rpg_component(interaction, custom_id)
-            if custom_id.startswith(("ptc:", "pt:", "pvpc:", "pvp:", "trd:", "rpg:")) and not interaction.response.is_done():
+            if custom_id.startswith(("ptc:", "pt:", "pvpc:", "pvp:", "trd:", "dex:", "rpg:")) and not interaction.response.is_done():
                 await interaction.response.send_message("요청을 처리하지 못했습니다. 명령어를 다시 입력해 주세요.", ephemeral=True)
         except Exception as err:
             print(f"[on_interaction] 오류 ({custom_id}): {err}")
@@ -1157,7 +1519,8 @@ class FantasyRpgBot(discord.Client):
     def _register_commands(self) -> None:
         @self.tree.command(name="도움말", description="FANTASY RPG 명령어 안내")
         async def cmd_help(interaction: discord.Interaction) -> None:
-            await interaction.response.send_message(embed=build_help_embed())
+            p = get_player(interaction.user.id)
+            await interaction.response.send_message(embed=build_help_embed(p))
 
         @self.tree.command(name="시작", description="새 모험가 캐릭터 생성 (계정당 최대 2슬롯 · Lv.1 · 3스탯)")
         @app_commands.describe(슬롯="생성할 슬롯 번호 (1 또는 2)")
@@ -1249,6 +1612,26 @@ class FantasyRpgBot(discord.Client):
                 embed, view = build_equip_view(p)
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
+        @self.tree.command(name="일괄판매", description="가방에서 지정 레벨 이하 장비를 일괄 판매 (구매가의 50%)")
+        @app_commands.describe(
+            레벨="판매할 최대 장비 레벨 (n렙 이하)",
+            강화포함="강화된 장비(+1 이상)도 함께 판매할지 여부 (기본: 제외)",
+        )
+        async def cmd_bulk_sell(
+            interaction: discord.Interaction,
+            레벨: app_commands.Range[int, 1, 50],
+            강화포함: bool = False,
+        ) -> None:
+            p = await self._require_player(interaction)
+            if not p:
+                return
+            sold, gain, skipped_enh, skipped_locked = bulk_sell_by_level(p, int(레벨), include_enhanced=bool(강화포함))
+            if sold > 0:
+                set_player(p)
+            embed, view = build_equip_view(p)
+            embed.set_footer(text=_format_bulk_sell_summary(int(레벨), sold, gain, skipped_enh, skipped_locked))
+            await interaction.response.send_message(**_send_kwargs(embed, view))
+
         @self.tree.command(name="상점", description="장비와 물약 구매")
         async def cmd_shop(interaction: discord.Interaction) -> None:
             p = await self._require_player(interaction)
@@ -1263,12 +1646,41 @@ class FantasyRpgBot(discord.Client):
                 embed, view = build_classes_view(p)
                 await interaction.response.send_message(**_send_kwargs(embed, view))
 
+        @self.tree.command(name="도감", description="몬스터·보스 장비 및 재료 드랍률 표 확인")
+        @app_commands.describe(분류="볼 몬스터 분류 (기본: 일반 몬스터)")
+        @app_commands.choices(
+            분류=[
+                app_commands.Choice(name="일반 몬스터", value="normal"),
+                app_commands.Choice(name="보스 몬스터", value="boss"),
+            ]
+        )
+        async def cmd_dex(interaction: discord.Interaction, 분류: str = "normal") -> None:
+            embed, view = build_drop_table_view(분류)
+            await interaction.response.send_message(**_send_kwargs(embed, view))
+
         @self.tree.command(name="스킬", description="현재 직업 및 전직 스킬 확인")
         async def cmd_skills(interaction: discord.Interaction) -> None:
             p = await self._require_player(interaction)
             if p:
                 embed, view = build_skills_view(p)
                 await interaction.response.send_message(**_send_kwargs(embed, view))
+
+        @self.tree.command(name="정령", description="[정령사] 정령 계약 · 이름 짓기 · 훈련 · 승급 · 방생")
+        async def cmd_spirits(interaction: discord.Interaction) -> None:
+            p = await self._require_player(interaction)
+            if not p:
+                return
+            if p.get("classId") != "spiritist":
+                await interaction.response.send_message(
+                    "정령 관리 기능은 **[희귀] 정령사** 전용입니다.\n"
+                    "마법사 계열(마법사·대마도사·흑마법사)로 사냥 승리 시 **1% 확률**로 등장하는 **정령의 호수**에 들어가면 각성할 수 있습니다.",
+                    ephemeral=True,
+                )
+                return
+            if ensure_spiritist_fields(p):
+                set_player(p)
+            embed, view = build_spirits_view(p)
+            await interaction.response.send_message(**_send_kwargs(embed, view))
 
         @self.tree.command(name="전직", description="1차(Lv.5) · 2차(Lv.20) 전직 안내")
         async def cmd_advance(interaction: discord.Interaction) -> None:

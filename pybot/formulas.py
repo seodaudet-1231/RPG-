@@ -43,6 +43,7 @@ from .game_data import (
     make_item_ref,
     split_item_ref,
 )
+from .spirits import ensure_spiritist_fields, get_spirit_skills, snapshot_player_spirits
 
 
 def get_exp_to_next(level: int) -> int:
@@ -104,6 +105,8 @@ def get_unlocked_skills(player_or_class_id: dict[str, Any] | str, level: int = 1
     if isinstance(player_or_class_id, dict):
         player = player_or_class_id
         cid = player["classId"]
+        if cid == "spiritist":
+            return get_spirit_skills(player)
         if cid in HIDDEN_CLASS_IDS or cid in RARE_CLASS_IDS:
             return list(get_class_meta(cid)["skills"])[:3]
         nodes = get_active_advancement_nodes(player)
@@ -324,8 +327,8 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
         phys_pct += 12.0
         mag_pct += 12.0
     elif cid == "shaman":
-        hp_pct -= 20.0
-        mag_pct += 25.0
+        hp_pct -= 10.0
+        mag_pct += 35.0
     elif cid == "predator":
         p_stacks = max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0)))
         if p_stacks > 0:
@@ -333,24 +336,29 @@ def compute_derived_stats(player: dict[str, Any]) -> dict[str, Any]:
             phys_pct += p_stacks * 0.1
     elif cid == "brawler":
         if all(not equipped.get(s) for s in EQUIP_SLOTS):
-            b_stacks = min(200, max(0, int((player.get("statsRecord") or {}).get("brawlerStacks", 0))))
+            b_stacks = min(150, max(0, int((player.get("statsRecord") or {}).get("brawlerStacks", 0))))
             lv = max(1, int(player["level"]))
-            phys_pct += 50.0 + b_stacks * 0.3
-            hp_pct += 75.0 + b_stacks * 0.25
-            bonus_cc += 10.0
-            total["def"] += lv * 5 + b_stacks
-            flat_phys += lv * 2
+            phys_pct += 30.0 + b_stacks * 0.2
+            hp_pct += 45.0 + b_stacks * 0.15
+            bonus_cc += 8.0
+            total["def"] += lv * 3 + round(b_stacks * 0.5)
+            flat_phys += lv
     elif cid == "pirate":
         phys_pct += 15.0
         hp_pct += 15.0
+    elif cid == "spiritist":
+        mag_pct += 12.0
+        stm_pct += 15.0
 
     # 대마도사 / 고행자 등 유리몸·약체 전직 페널티 안전 하한선
     is_golem = cid == "golem"
     vit_mult = 1.5 if is_golem else 1.0
     def_mult = 1.5 if is_golem else 1.0
+    eff_vit = total["vit"] + total["stm"] if is_golem else total["vit"]
+    eff_flat_hp = flat_hp + (flat_stm * 2 if is_golem else 0)
     eff_def = max(0, round(total["def"] * def_mult * (1.0 + def_pct / 100.0)))
-    max_hp = max(35, round((80 + total["vit"] * 14 * vit_mult + player["level"] * 10 + flat_hp) * (1.0 + hp_pct / 100.0)))
-    max_stm = max(25, round((40 + total["stm"] * 6 + player["level"] * 3 + flat_stm) * (1.0 + stm_pct / 100.0)))
+    max_hp = max(35, round((80 + eff_vit * 14 * vit_mult + player["level"] * 10 + eff_flat_hp) * (1.0 + hp_pct / 100.0)))
+    max_stm = 0 if is_golem else max(25, round((40 + total["stm"] * 6 + player["level"] * 3 + flat_stm) * (1.0 + stm_pct / 100.0)))
     phys_power = 0 if is_golem else max(1, round((total["physAtk"] * 2 + player["level"] * 2 + flat_phys) * (1.0 + phys_pct / 100.0)))
     mag_power = 0 if is_golem else max(1, round((total["magAtk"] * 2 + player["level"] * 2 + flat_mag) * (1.0 + mag_pct / 100.0)))
     dr = calc_damage_reduction(eff_def)
@@ -392,6 +400,7 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
             "boots": None,
         },
         "inventory": ["r_slime_charm"],
+        "lockedItems": [],
         "consumables": {
             "pot_hp_small": 3,
             "pot_stm_small": 2,
@@ -399,6 +408,8 @@ def create_new_player(user_id: str, display_name: str, slot_index: int = 0) -> d
         },
         "materials": {},
         "engravings": [],
+        "spirits": [],
+        "spiritMaxSlots": 0,
         "advancementTier1": None,
         "advancementTier2": None,
         "advancementTier3": None,
@@ -463,6 +474,8 @@ def _base_combatant_status() -> dict[str, Any]:
         "goldBonusPct": 0.0,
         "critImmune": False,
         "statusImmune": False,
+        "activeSpirit": None,
+        "spiritTurns": 0,
         "cooldowns": {},
     }
 
@@ -484,7 +497,7 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
         + (4.0 if cid == "pirate" else 0.0)
         + (7.5 if cid == "golem" else 0.0)
     )
-    status_proc_bonus = 0.20 if cid == "shaman" else 0.0
+    status_proc_bonus = 0.25 if cid == "shaman" else 0.15 if cid == "spiritist" else 0.0
     unarmed = all(not (player.get("equipped") or {}).get(s) for s in EQUIP_SLOTS)
     unit = {
         "id": f"user_{player['userId']}",
@@ -523,25 +536,28 @@ def player_to_combatant(player: dict[str, Any], *, full_restore: bool = False) -
         "regenPct": regen_pct,
         "firstTurnPriority": bool(eng["firstTurnPriority"]),
         "alwaysPriority": bool(cid == "brawler" and unarmed),
-        "passiveDmgReducePct": 25.0 if (cid == "brawler" and unarmed) else 0.0,
+        "passiveDmgReducePct": 15.0 if (cid == "brawler" and unarmed) else 0.0,
         "undying": undying,
         "undyingUsed": False,
         "executeBonusPct": float(eng["executeBonusPct"]),
         "firstTurnDmgPct": float(eng["firstTurnDmgPct"]),
         "stmCostReducePct": stm_cost_reduce,
         "startShieldPct": float(eng["startShieldPct"]),
-        "turnStmRegen": int(eng["turnStmRegen"]),
+        "turnStmRegen": int(eng["turnStmRegen"]) + (4 if cid == "spiritist" else 0),
         "lowHpDmgPct": float(eng["lowHpDmgPct"]),
         "combatTurn": 1,
         "seepingPoison": cid == "poison_king",
         "predatorStacks": max(0, int((player.get("statsRecord") or {}).get("predatorStacks", 0))),
-        "brawlerStacks": min(200, max(0, int((player.get("statsRecord") or {}).get("brawlerStacks", 0)))),
+        "brawlerStacks": min(150, max(0, int((player.get("statsRecord") or {}).get("brawlerStacks", 0)))),
         "unarmed": unarmed,
+        "spiritMaxSlots": int(player.get("spiritMaxSlots", 0) or 0) if cid == "spiritist" else 0,
+        "spirits": snapshot_player_spirits(player) if cid == "spiritist" else [],
     }
     unit.update(_base_combatant_status())
     unit["goldBonusPct"] = 30.0 if cid == "pirate" else 0.0
     unit["critImmune"] = cid == "golem"
     unit["statusImmune"] = cid == "golem"
+    unit["baseDodgePct"] = 0.0
     if unit["startShieldPct"] > 0:
         unit["shield"] = max(1, round(d["maxHp"] * (unit["startShieldPct"] / 100.0)))
     return unit
@@ -675,8 +691,10 @@ def apply_damage_with_mitigation(target: dict[str, Any], incoming_damage: int) -
     remaining = max(0, int(incoming_damage))
     reduced_by_skill = 0
 
-    # 방어 태세 (40% 경감) / 패링 / 피해감소
+    # 방어 태세 (40% 경감) / 패링 / 피해감소 / 빙하 정령 (15%)
     best_reduce = int(target.get("passiveDmgReducePct", 0))
+    if target.get("activeSpirit") == "ice" and target.get("spiritTurns", 0) > 0:
+        best_reduce = max(best_reduce, 15)
     if target.get("guardTurns", 0) > 0:
         best_reduce = max(best_reduce, 40)
     if target.get("dmgReduceTurns", 0) > 0:
@@ -731,7 +749,8 @@ def can_equip_item(player: dict[str, Any], item: dict[str, Any]) -> bool:
 
 
 def _promote_player_record_hidden(player: dict[str, Any], new_meta: dict[str, Any]) -> None:
-    old_meta = get_class_meta(player.get("classId"))
+    prev_cid = player.get("classId")
+    old_meta = get_class_meta(prev_cid)
     old_base = old_meta["baseStats"]
     new_base = new_meta["baseStats"]
     invested = {k: max(0, int((player.get("baseStats") or {}).get(k, 0)) - int(old_base.get(k, 0))) for k in new_base}
@@ -745,7 +764,11 @@ def _promote_player_record_hidden(player: dict[str, Any], new_meta: dict[str, An
             player["statPoints"] = int(player.get("statPoints", 0)) + refund
         invested["physAtk"] = 0
         invested["magAtk"] = 0
+        invested["vit"] = invested.get("vit", 0) + invested.get("stm", 0)
+        invested["stm"] = 0
     player["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
+    if new_meta["id"] == "spiritist" and prev_cid != "spiritist":
+        ensure_spiritist_fields(player, force_reroll_slots=True)
 
 
 def admin_set_player_class(player: dict[str, Any], class_id: str) -> tuple[bool, str, str]:

@@ -27,8 +27,9 @@ from .game_data import (
     make_item_ref,
     split_item_ref,
 )
+from .spirits import ensure_spiritist_fields
 
-_REMOVED_RARE_CLASS_IDS = {"rune_knight", "windrunner", "chronomancer", "bard", "gambler"}
+_REMOVED_RARE_CLASS_IDS = {"rune_knight", "windrunner", "chronomancer", "bard", "gambler", "paladin", "dancer"}
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PLAYERS_FILE = DATA_DIR / "players.json"
@@ -61,6 +62,8 @@ def _promote_raw(raw: dict[str, Any], new_meta: dict[str, Any]) -> None:
             raw["statPoints"] = int(raw.get("statPoints", 0)) + refund
         invested["physAtk"] = 0
         invested["magAtk"] = 0
+        invested["vit"] = invested.get("vit", 0) + invested.get("stm", 0)
+        invested["stm"] = 0
     raw["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
 
 
@@ -74,6 +77,17 @@ def _normalize_player(
     changed = False
     if not isinstance(raw.get("materials"), dict):
         raw["materials"] = {}
+        changed = True
+    if not isinstance(raw.get("lockedItems"), list):
+        raw["lockedItems"] = []
+        changed = True
+    if raw.get("classId") == "golem" and isinstance(raw.get("baseStats"), dict):
+        cur_stm = int(raw["baseStats"].get("stm", 0) or 0)
+        if cur_stm > 0:
+            raw["baseStats"]["vit"] = int(raw["baseStats"].get("vit", 0) or 0) + cur_stm
+            raw["baseStats"]["stm"] = 0
+            changed = True
+    if ensure_spiritist_fields(raw):
         changed = True
     if not isinstance(raw.get("equipped"), dict):
         raw["equipped"] = {s: None for s in EQUIP_SLOTS}
@@ -117,7 +131,7 @@ def _normalize_player(
             rec[key] = 0
             changed = True
     if int(rec.get("brawlerStacks", 0)) > 0 and int(rec.get("brawlerUnarmedKills", 0)) == 0:
-        rec["brawlerUnarmedKills"] = min(200, int(rec["brawlerStacks"])) * 5
+        rec["brawlerUnarmedKills"] = min(150, int(rec["brawlerStacks"])) * 5
         changed = True
 
     if raw.get("classId") in _REMOVED_RARE_CLASS_IDS:

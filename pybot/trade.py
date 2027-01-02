@@ -167,9 +167,13 @@ def add_trade_item(trade: dict[str, Any], user_id: str | int, item_id: str) -> s
     if len(offer_items) >= 5:
         return "한 번의 거래에 최대 5개까지 올릴 수 있습니다."
     owned = player["inventory"].count(item_id)
+    locked_cnt = (player.get("lockedItems") or []).count(item_id)
+    available = max(0, owned - locked_cnt)
     offered = offer_items.count(item_id)
     _, enh = split_item_ref(item_id)
-    if offered >= owned:
+    if offered >= available:
+        if locked_cnt > 0 and offered < owned:
+            return f"잠금된 {format_item_name(item, enh)}은(는) 거래에 올릴 수 없습니다."
         return f"가방에 남은 {format_item_name(item, enh)}이(가) 없습니다."
     offer_items.append(item_id)
     _reset_confirmations(trade)
@@ -183,6 +187,15 @@ def clear_trade_offer(trade: dict[str, Any], user_id: str | int) -> str | None:
     trade["offers"][uid] = {"gold": 0, "items": []}
     _reset_confirmations(trade)
     return None
+
+
+def _unlocked_inventory(player: dict[str, Any]) -> list[str]:
+    inv = list(player.get("inventory") or [])
+    locks = list(player.get("lockedItems") or [])
+    for ref in locks:
+        if ref in inv:
+            inv.remove(ref)
+    return inv
 
 
 def _has_items(inventory: list[str], needed: list[str]) -> bool:
@@ -226,9 +239,9 @@ def confirm_trade(trade: dict[str, Any], user_id: str | int) -> tuple[bool, str 
     if p_a["gold"] < off_a["gold"] or p_b["gold"] < off_b["gold"]:
         _reset_confirmations(trade)
         return False, "보유 골드가 부족해 거래 확인이 초기화되었습니다."
-    if not _has_items(p_a["inventory"], off_a["items"]) or not _has_items(p_b["inventory"], off_b["items"]):
+    if not _has_items(_unlocked_inventory(p_a), off_a["items"]) or not _has_items(_unlocked_inventory(p_b), off_b["items"]):
         _reset_confirmations(trade)
-        return False, "가방에 없는 장비가 포함되어 거래 확인이 초기화되었습니다."
+        return False, "가방에 없거나 잠금된 장비가 포함되어 거래 확인이 초기화되었습니다."
 
     # 원자적 교환
     p_a["gold"] = p_a["gold"] - off_a["gold"] + off_b["gold"]

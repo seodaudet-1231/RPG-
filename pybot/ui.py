@@ -49,6 +49,10 @@ from .game_data import (
     MONSTERS,
     PARTY_BOT_NAMES,
     SLOT_LABELS,
+    SPIRIT_CONTRACT_GOLD_COST,
+    SPIRIT_ELEMENTS,
+    SPIRIT_GRADES,
+    SPIRIT_MAX_LEVEL,
     STARTER_CLASS,
     STAT_KEYS,
     STAT_META,
@@ -63,6 +67,13 @@ from .game_data import (
     is_hidden_class,
     is_rare_class,
     split_item_ref,
+)
+from .spirits import (
+    compute_spirit_power,
+    format_spirit_badge,
+    format_spirit_line,
+    get_spirit_slot_multiplier,
+    spirit_train_cost,
 )
 
 
@@ -242,16 +253,41 @@ def build_status_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
         )
     elif player.get("classId") == "brawler":
         rec = player.get("statsRecord") or {}
-        b_stacks = min(200, max(0, int(rec.get("brawlerStacks", 0))))
+        b_stacks = min(150, max(0, int(rec.get("brawlerStacks", 0))))
         b_kills = max(b_stacks * 5, int(rec.get("brawlerUnarmedKills", 0)))
-        prog = f" · 다음 스택 {b_kills % 5}/5" if b_stacks < 200 else " · 최대 도달"
+        prog = f" · 다음 스택 {b_kills % 5}/5" if b_stacks < 150 else " · 최대 도달"
         embed.add_field(
             name="단련 스택 (단련)",
-            value=f"**{b_stacks}/200** (맨손 5마리 처치 시 +1{prog})\n└ 물공 **+{round(b_stacks * 0.3, 1):g}%** · 체력 **+{round(b_stacks * 0.25, 1):g}%** · 방어 **+{b_stacks}**",
+            value=f"**{b_stacks}/150** (맨손 5마리 처치 시 +1{prog})\n└ 물공 **+{round(b_stacks * 0.2, 1):g}%** · 체력 **+{round(b_stacks * 0.15, 1):g}%** · 방어 **+{round(b_stacks * 0.5, 1):g}**",
+            inline=False,
+        )
+    elif player.get("classId") == "spiritist":
+        max_slots = int(player.get("spiritMaxSlots", 1) or 1)
+        mult = get_spirit_slot_multiplier(max_slots)
+        spirits = player.get("spirits") or []
+        if spirits:
+            sp_lines = [format_spirit_badge(sp) + f" Lv.{sp.get('level', 1)} (x{compute_spirit_power(sp, max_slots):.2f})" for sp in spirits]
+            sp_txt = "\n".join(sp_lines)[:900]
+        else:
+            sp_txt = "아직 계약한 정령이 없습니다. (`/정령`으로 계약)"
+        embed.add_field(
+            name=f"계약 정령 ({len(spirits)}/{max_slots} · 위력 x{mult:g})",
+            value=sp_txt,
             inline=False,
         )
 
-    embed.set_footer(text=f"상한 Lv.{CURRENT_LEVEL_CAP}/{MAX_LEVEL} · 각인 Lv.{ENGRAVING_LEVEL_STEP}마다 해금")
+    footer_extra = " · 골렘: 기력→체력 전환" if player.get("classId") == "golem" else ""
+    embed.set_footer(text=f"상한 Lv.{CURRENT_LEVEL_CAP}/{MAX_LEVEL} · 각인 Lv.{ENGRAVING_LEVEL_STEP}마다 해금{footer_extra}")
+    if player.get("classId") == "spiritist":
+        view = _new_view()
+        view.add_item(
+            discord.ui.Button(
+                custom_id=_cid(player["userId"], "open_spirits"),
+                label="정령의 서 열기",
+                style=discord.ButtonStyle.primary,
+            )
+        )
+        return embed, view
     return embed, None
 
 
@@ -276,7 +312,7 @@ def build_rest_embed(before_hp: int, before_stm: int, max_hp: int, max_stm: int)
 
 def build_stats_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
     d = compute_derived_stats(player)
-    avail = list(STAT_KEYS)
+    avail = [k for k in STAT_KEYS if k not in ("physAtk", "magAtk", "stm")] if player.get("classId") == "golem" else list(STAT_KEYS)
 
     lines = []
     for k in STAT_KEYS:
@@ -393,6 +429,9 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
     counts: dict[str, int] = {}
     for iid in player["inventory"]:
         counts[iid] = counts.get(iid, 0) + 1
+    lock_counts: dict[str, int] = {}
+    for lid in player.get("lockedItems") or []:
+        lock_counts[lid] = lock_counts.get(lid, 0) + 1
     unique_ids = list(counts.keys())
 
     inv_lines = []
@@ -401,8 +440,10 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
         _, enh = split_item_ref(iid)
         if item:
             b_tag = " [보스전용]" if item.get("bossOnly") else ""
+            lc = min(counts[iid], lock_counts.get(iid, 0))
+            l_tag = f" 🔒" if lc > 0 and counts[iid] == 1 else (f" 🔒({lc})" if lc > 0 else "")
             inv_lines.append(
-                f"• **{format_item_name(item, enh)}**{b_tag} x{counts[iid]}\n"
+                f"• **{format_item_name(item, enh)}**{b_tag}{l_tag} x{counts[iid]}\n"
                 f"  └ {SLOT_LABELS[item['slot']]} · Lv.{item['levelReq']} | {format_equip_bonuses(item, enh)}"
             )
 
@@ -444,6 +485,7 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
 
     view = _new_view()
     row = 0
+    lock_opts = []
     if unique_ids:
         equip_opts = []
         sell_opts = []
@@ -453,6 +495,9 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
             if not item:
                 continue
             disp_name = format_item_name(item, enh)
+            lc = min(counts[iid], lock_counts.get(iid, 0))
+            is_locked = lc > 0
+            lock_badge = "🔒 " if is_locked else ""
             desc = format_equip_bonuses(item, enh)
             if player["level"] < item["levelReq"]:
                 desc = f"[Lv.{item['levelReq']} 필요] {desc}"
@@ -460,16 +505,24 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
                 desc = f"[착용 불가] {desc}"
             equip_opts.append(
                 discord.SelectOption(
-                    label=f"{disp_name} ({SLOT_LABELS[item['slot']]} · Lv.{item['levelReq']})"[:100],
+                    label=f"{lock_badge}{disp_name} ({SLOT_LABELS[item['slot']]} · Lv.{item['levelReq']})"[:100],
                     value=iid,
                     description=desc[:100],
                 )
             )
+            sell_desc = f"등급: {item['rarity']} · 보유 {counts[iid]}개" + (f" · 잠금 {lc}개" if is_locked else "")
             sell_opts.append(
                 discord.SelectOption(
-                    label=f"{disp_name} — +{round(item['price'] * 0.5)} G"[:100],
+                    label=f"{lock_badge}{disp_name} — +{round(item['price'] * 0.5)} G"[:100],
                     value=iid,
-                    description=f"등급: {item['rarity']} · 보유 {counts[iid]}개"[:100],
+                    description=sell_desc[:100],
+                )
+            )
+            lock_opts.append(
+                discord.SelectOption(
+                    label=f"{lock_badge}{disp_name}"[:100],
+                    value=iid,
+                    description=(f"잠금됨 ({lc}/{counts[iid]}) — 선택 시 해제" if is_locked else f"미잠금 (보유 {counts[iid]}개) — 선택 시 잠금")[:100],
                 )
             )
         if equip_opts:
@@ -485,12 +538,30 @@ def build_equip_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui.
             discord.ui.Button(
                 custom_id=_cid(player["userId"], "use_pot", c["id"]),
                 label=f"{c['name']} ({cnt})",
-                style=discord.ButtonStyle.success,
+                style=discord.ButtonStyle.success if "hp" in c["id"] else discord.ButtonStyle.secondary,
                 disabled=cnt <= 0,
                 row=row,
             )
         )
     view.add_item(discord.ui.Button(custom_id=_cid(player["userId"], "unequip_all"), label="장비 해제", style=discord.ButtonStyle.secondary, row=row))
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(player["userId"], "bulk_sell_modal"),
+            label="일괄 판매",
+            style=discord.ButtonStyle.danger,
+            disabled=not bool(player.get("inventory")),
+            row=row,
+        )
+    )
+    if lock_opts and row + 1 < 5:
+        view.add_item(
+            discord.ui.Select(
+                custom_id=_cid(player["userId"], "toggle_lock"),
+                placeholder="🔒 잠금 / 해제할 장비 선택 (판매·거래 보호)",
+                options=lock_opts,
+                row=row + 1,
+            )
+        )
     return embed, view
 
 
@@ -670,6 +741,21 @@ def build_skills_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
     )
     if meta.get("passiveName"):
         embed.add_field(name=f"패시브 · {meta['passiveName']}", value=meta["passiveSummary"], inline=False)
+    if not skills and player.get("classId") == "spiritist":
+        embed.add_field(
+            name="보유 스킬 없음",
+            value="정령사는 계약한 정령 1마리마다 고유 스킬을 1개 얻습니다.\n아래 **[정령의 서 열기]** 버튼으로 정령과 계약해 보세요!",
+            inline=False,
+        )
+        view = _new_view()
+        view.add_item(
+            discord.ui.Button(
+                custom_id=_cid(player["userId"], "open_spirits"),
+                label="정령의 서 열기",
+                style=discord.ButtonStyle.primary,
+            )
+        )
+        return embed, view
     for idx, s in enumerate(skills, 1):
         parts = []
         if s.get("stmCost", 0) > 0:
@@ -677,7 +763,8 @@ def build_skills_view(player: dict[str, Any]) -> tuple[discord.Embed, discord.ui
         if s.get("cooldown", 0) > 0:
             parts.append(f"쿨 {s['cooldown']}턴")
         meta_txt = f" ({' · '.join(parts)})" if parts else ""
-        embed.add_field(name=f"{idx}스킬 · {s['name']}{meta_txt}", value=s["description"], inline=False)
+        ai_tag = " [개화]" if s.get("aiGenerated") else ""
+        embed.add_field(name=f"{idx}스킬 · {s['name']}{ai_tag}{meta_txt}", value=s["description"], inline=False)
     return embed, None
 
 
@@ -806,10 +893,24 @@ def build_advancement_view(player: dict[str, Any]) -> tuple[discord.Embed, disco
         extra = ""
         if player["classId"] == "brawler":
             rec = player.get("statsRecord") or {}
-            b_stacks = min(200, max(0, int(rec.get("brawlerStacks", 0))))
+            b_stacks = min(150, max(0, int(rec.get("brawlerStacks", 0))))
             b_kills = max(b_stacks * 5, int(rec.get("brawlerUnarmedKills", 0)))
-            prog = f" · 다음 {b_kills % 5}/5" if b_stacks < 200 else ""
-            extra = f"\n현재 단련 스택: **{b_stacks}/200**{prog} (물공 +{round(b_stacks * 0.3, 1):g}% · 체력 +{round(b_stacks * 0.25, 1):g}% · 방어 +{b_stacks})"
+            prog = f" · 다음 {b_kills % 5}/5" if b_stacks < 150 else ""
+            extra = f"\n현재 단련 스택: **{b_stacks}/150**{prog} (물공 +{round(b_stacks * 0.2, 1):g}% · 체력 +{round(b_stacks * 0.15, 1):g}% · 방어 +{round(b_stacks * 0.5, 1):g})"
+        elif player["classId"] == "spiritist":
+            max_slots = int(player.get("spiritMaxSlots", 1) or 1)
+            mult = get_spirit_slot_multiplier(max_slots)
+            spirits = player.get("spirits") or []
+            sp_brief = ", ".join(sp.get("name", "정령") for sp in spirits) if spirits else "없음"
+            sk_names = " · ".join(f"[{sp['skill']['name']}]" for sp in spirits if isinstance(sp.get("skill"), dict)) or "없음 (정령 계약 필요)"
+            extra = f"\n태생 계약 한도: **{len(spirits)}/{max_slots}마리** (위력 **x{mult:g}**)\n계약 정령: {sp_brief}"
+            view.add_item(
+                discord.ui.Button(
+                    custom_id=_cid(player["userId"], "open_spirits"),
+                    label="정령의 서 열기",
+                    style=discord.ButtonStyle.primary,
+                )
+            )
         embed.add_field(
             name=f"[희귀] {cls['name']} (패시브: {cls['passiveName']})",
             value=f"{cls['description']}\n패시브: *{cls['passiveSummary']}*{extra}\n고유 스킬: **{sk_names}**\n\n*추가 전직 없음 (희귀 직업)*",
@@ -894,9 +995,9 @@ def _add_skill_buttons(
 ) -> None:
     """버튼 위주 턴제 전투 UI: 기본 공격 + 방어 + 모든 해금 스킬(최대 2행) + 물약/타겟/도망."""
     skills = [s for s in (ally.get("skills") or []) if s][:8]
-    # 행 0: 기본 공격 + 방어 + 스킬 0..2 (최대 5개)
-    view.add_item(discord.ui.Button(custom_id=f"{custom_prefix}attack", label="기본 공격 (+6)", style=discord.ButtonStyle.primary, row=0))
+    # 행 0: 기본 공격 + 방어 + 스킬 0..2 (골렘은 기본 공격/방어 제거)
     if ally.get("classId") != "golem":
+        view.add_item(discord.ui.Button(custom_id=f"{custom_prefix}attack", label="기본 공격 (+6)", style=discord.ButtonStyle.primary, row=0))
         view.add_item(discord.ui.Button(custom_id=f"{custom_prefix}guard", label="방어 (-40%·+12)", style=discord.ButtonStyle.secondary, row=0))
     for i, sk in enumerate(skills):
         row = 0 if i < 3 else 1
@@ -991,6 +1092,18 @@ def build_combat_view(session: dict[str, Any], player: dict[str, Any]) -> tuple[
             "카운터" if a.get("reflectTurns", 0) > 0 else None,
             f"피감{a['dmgReducePct']}%" if a.get("dmgReduceTurns", 0) > 0 else None,
             f"저장:{a['storedOffenseDamage']}" if a.get("storedOffenseDamage", 0) > 0 else None,
+            (
+                " ".join(
+                    {"fire": "🔥", "ice": "❄️", "lightning": "⚡", "storm": "🌪️", "earth": "🪨"}.get(sp.get("element"), "✨")
+                    for sp in (a.get("spirits") or [])
+                )
+                if a.get("classId") == "spiritist" and a.get("spirits")
+                else (
+                    f"{ {'fire': '🔥화염', 'ice': '❄️빙하', 'storm': '⚡폭풍'}.get(a.get('activeSpirit'), '정령') }{a['spiritTurns']}T"
+                    if a.get("spiritTurns", 0) > 0 and a.get("activeSpirit")
+                    else None
+                )
+            ),
         ]
         tag_str = " · ".join(t for t in tags if t)
         ready = (
@@ -1120,6 +1233,17 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
             inline=False,
         )
 
+    if r.get("spiritLakeOffer"):
+        embed.add_field(
+            name="🌊 정령의 호수 발견!",
+            value=(
+                "전투가 끝난 자리에서 신비로운 빛을 뿜는 **정령의 호수**가 나타났습니다!\n"
+                "호수에 들어가면 **[희귀] 정령사**로 각성하며 태생 최대 계약 정령 수(1~5마리)가 결정됩니다.\n"
+                "*(10분 내 선택하지 않으면 호수가 사라집니다.)*"
+            ),
+            inline=False,
+        )
+
     if r.get("dungeonId"):
         return embed, None
     view = _new_view()
@@ -1130,6 +1254,21 @@ def build_result_view(result: dict[str, Any], player: dict[str, Any]) -> tuple[d
             style=discord.ButtonStyle.danger,
         )
     )
+    if r.get("spiritLakeOffer"):
+        view.add_item(
+            discord.ui.Button(
+                custom_id=_cid(player["userId"], "lake_enter"),
+                label="정령의 호수에 들어가기",
+                style=discord.ButtonStyle.primary,
+            )
+        )
+        view.add_item(
+            discord.ui.Button(
+                custom_id=_cid(player["userId"], "lake_skip"),
+                label="지나치기",
+                style=discord.ButtonStyle.secondary,
+            )
+        )
     return embed, view
 
 
@@ -1208,7 +1347,8 @@ def build_leaderboard_view(all_players: list[dict[str, Any]]) -> tuple[discord.E
     return discord.Embed(color=COLORS["primary"], title="서버 모험가 랭킹 (TOP 10)", description=desc), None
 
 
-def build_help_embed() -> discord.Embed:
+def build_help_embed(player: dict[str, Any] | None = None) -> discord.Embed:
+    is_spiritist = bool(player and player.get("classId") == "spiritist")
     embed = discord.Embed(color=COLORS["info"], title="FANTASY — 명령어 안내")
     embed.add_field(
         name="계정 · 기본",
@@ -1217,14 +1357,17 @@ def build_help_embed() -> discord.Embed:
     )
     embed.add_field(
         name="성장 · 장비 · 제작",
-        value="`/스탯` 분배·초기화 (Lv×500G)\n`/장비` 장착·재료·판매\n`/상점` 장비·물약·강화석\n`/제작` 장비·재료 제작\n`/강화` 장비 강화\n`/각인` 영구 각인",
+        value="`/스탯` 분배·초기화 (Lv×500G)\n`/장비` 장착·재료·판매·잠금\n`/일괄판매` n렙 이하 장비 일괄 판매\n`/상점` 장비·물약·강화석\n`/제작` 장비·재료 제작\n`/강화` 장비 강화\n`/각인` 영구 각인",
         inline=False,
     )
+    spirit_line = "`/정령` 정령 계약·이름·성장·스킬 개화\n" if is_spiritist else ""
     embed.add_field(
         name="직업 · 전투 · 유저",
         value=(
             "`/직업` 직업 도감\n"
+            "`/도감` 몬스터·보스 드랍률 표\n"
             "`/스킬` 보유 스킬\n"
+            f"{spirit_line}"
             "`/전직` 1차 · 2차 전직 안내\n"
             "`/사냥` 일반·보스 사냥\n"
             "`/던전` 최대 4인 파티 던전\n"
@@ -1236,6 +1379,57 @@ def build_help_embed() -> discord.Embed:
     )
     embed.set_footer(text=f"계정당 2슬롯 · 최대 Lv.{MAX_LEVEL} (상한 Lv.{CURRENT_LEVEL_CAP})\n각인 Lv.{ENGRAVING_LEVEL_STEP}마다 해금")
     return embed
+
+
+def build_drop_table_view(category: str = "normal") -> tuple[discord.Embed, discord.ui.View]:
+    cat = "boss" if category == "boss" else "normal"
+    targets = [m for m in MONSTERS if bool(m.get("isBoss")) == (cat == "boss")]
+    title = "드랍률 도감 — 보스 몬스터" if cat == "boss" else "드랍률 도감 — 일반 몬스터"
+    embed = discord.Embed(
+        color=COLORS["danger"] if cat == "boss" else COLORS["info"],
+        title=title,
+        description="처치 시 장비 및 재료 드랍 확률입니다.",
+    )
+    for m in targets[:25]:
+        lines = [f"보상: **{m['expReward']:,} EXP** / **{m['goldReward']:,} G**"]
+        eq_parts = []
+        for dr in m.get("drops") or []:
+            it = get_equipment_by_id(dr.get("itemId"))
+            if it:
+                eq_parts.append(f"{it['name']} `{dr['chance'] * 100:g}%`")
+        if eq_parts:
+            lines.append("장비: " + ", ".join(eq_parts))
+        mat_parts = []
+        for md in m.get("materialDrops") or []:
+            mt = get_material_by_id(md.get("materialId"))
+            if mt:
+                mn, mx = int(md.get("min", 1)), int(md.get("max", 1))
+                qty_txt = f" x{mn}" if mn == mx else f" x{mn}~{mx}"
+                mat_parts.append(f"{mt['name']}{qty_txt} `{md['chance'] * 100:g}%`")
+        if mat_parts:
+            lines.append("재료: " + ", ".join(mat_parts))
+        embed.add_field(
+            name=f"{m['name']} ({m['levelRange']})",
+            value="\n".join(lines)[:1024],
+            inline=False,
+        )
+    embed.set_footer(text="아래 버튼으로 일반 몬스터 / 보스 드랍률 표를 전환할 수 있습니다.")
+    view = _new_view()
+    view.add_item(
+        discord.ui.Button(
+            custom_id="dex:normal",
+            label="일반 몬스터",
+            style=discord.ButtonStyle.primary if cat == "normal" else discord.ButtonStyle.secondary,
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            custom_id="dex:boss",
+            label="보스 몬스터",
+            style=discord.ButtonStyle.danger if cat == "boss" else discord.ButtonStyle.secondary,
+        )
+    )
+    return embed, view
 
 
 # ── 제작 · 강화 UI ─────────────────────────────────────────────────────
@@ -1489,6 +1683,18 @@ def _unit_tags_str(u: dict[str, Any]) -> str:
         f"버프{u['buffTurns']}T" if u.get("buffTurns", 0) > 0 else None,
         f"피감{u['dmgReducePct']}%" if u.get("dmgReduceTurns", 0) > 0 else None,
         f"저장:{u['storedOffenseDamage']}" if u.get("storedOffenseDamage", 0) > 0 else None,
+        (
+            " ".join(
+                {"fire": "🔥", "ice": "❄️", "lightning": "⚡", "storm": "🌪️", "earth": "🪨"}.get(sp.get("element"), "✨")
+                for sp in (u.get("spirits") or [])
+            )
+            if u.get("classId") == "spiritist" and u.get("spirits")
+            else (
+                f"{ {'fire': '🔥화염', 'ice': '❄️빙하', 'storm': '⚡폭풍'}.get(u.get('activeSpirit'), '정령') }{u['spiritTurns']}T"
+                if u.get("spiritTurns", 0) > 0 and u.get("activeSpirit")
+                else None
+            )
+        ),
     ]
     return " · ".join(t for t in tags if t)
 
@@ -1523,8 +1729,8 @@ def build_pvp_combat_view(session: dict[str, Any]) -> tuple[discord.Embed, disco
 def build_pvp_action_picker_view(session: dict[str, Any], fighter: dict[str, Any]) -> discord.ui.View:
     view = _new_view()
     prefix = f"pvpc:{session['id']}:act:"
-    view.add_item(discord.ui.Button(custom_id=f"{prefix}attack", label="기본 공격 (+6)", style=discord.ButtonStyle.primary, row=0))
     if fighter.get("classId") != "golem":
+        view.add_item(discord.ui.Button(custom_id=f"{prefix}attack", label="기본 공격 (+6)", style=discord.ButtonStyle.primary, row=0))
         view.add_item(discord.ui.Button(custom_id=f"{prefix}guard", label="방어 (-40%·+12)", style=discord.ButtonStyle.secondary, row=0))
     for i, sk in enumerate((fighter.get("skills") or [])[:6]):
         row = 0 if i < 3 else 1
@@ -1619,9 +1825,12 @@ def build_trade_editor_view(trade: dict[str, Any], player: dict[str, Any]) -> tu
     counts: dict[str, int] = {}
     for iid in player["inventory"]:
         counts[iid] = counts.get(iid, 0) + 1
+    lock_counts: dict[str, int] = {}
+    for lid in player.get("lockedItems") or []:
+        lock_counts[lid] = lock_counts.get(lid, 0) + 1
     opts = []
     for iid, cnt in list(counts.items())[:25]:
-        rem = cnt - offer["items"].count(iid)
+        rem = cnt - lock_counts.get(iid, 0) - offer["items"].count(iid)
         if rem <= 0:
             continue
         it = get_equipment_by_id(iid)
@@ -1641,3 +1850,216 @@ def build_trade_done_embed(trade: dict[str, Any]) -> discord.Embed:
     embed.add_field(name=f"{trade['nameA']} → 지급", value=_format_offer(trade["offers"][ua]), inline=False)
     embed.add_field(name=f"{trade['nameB']} → 지급", value=_format_offer(trade["offers"][ub]), inline=False)
     return embed
+
+
+# ── 정령사 전용 UI ─────────────────────────────────────────────────────
+
+def build_spirits_view(
+    player: dict[str, Any],
+    selected_id: str | None = None,
+    feedback: str | None = None,
+) -> tuple[discord.Embed, discord.ui.View]:
+    spirits: list[dict[str, Any]] = list(player.get("spirits") or [])
+    max_slots = max(1, int(player.get("spiritMaxSlots", 1) or 1))
+    mult = get_spirit_slot_multiplier(max_slots)
+    gold = int(player.get("gold", 0))
+
+    selected: dict[str, Any] | None = None
+    if spirits:
+        if selected_id:
+            selected = next((sp for sp in spirits if sp.get("id") == selected_id), None)
+        if not selected:
+            selected = spirits[0]
+
+    header = (
+        f"태생 계약 한도: **{len(spirits)}/{max_slots}마리** (정령 위력 **x{mult:g}**)\n"
+        f"보유 골드: **{gold:,} G** · 계약 비용: **{SPIRIT_CONTRACT_GOLD_COST:,} G**\n"
+        "속성: 🔥화염(화상) · ❄️빙하(빙결) · ⚡뇌전(마비) · 🌪️폭풍(출혈) · 🪨대지(방어막)"
+    )
+    if feedback:
+        header = f"> {feedback}\n\n{header}"
+
+    embed = discord.Embed(
+        color=COLORS["info"] if not feedback else COLORS["success"],
+        title=f"{player['name']} · 정령의 서",
+        description=header,
+    )
+
+    if spirits:
+        roster = "\n".join(
+            ("▶ " if selected and sp.get("id") == selected.get("id") else "• ") + format_spirit_line(sp, max_slots)
+            for sp in spirits
+        )
+        embed.add_field(name="계약된 정령 목록", value=roster[:1024], inline=False)
+    else:
+        embed.add_field(
+            name="계약된 정령 목록",
+            value="아직 계약한 정령이 없습니다. (정령 0마리 = 보유 스킬 없음)\n아래 **[정령 계약]** 버튼으로 첫 정령과 계약해 보세요!",
+            inline=False,
+        )
+
+    if selected:
+        cur_g = max(0, min(len(SPIRIT_GRADES) - 1, int(selected.get("grade", 0))))
+        og = max(0, min(cur_g, int(selected.get("originGrade", cur_g))))
+        steps = max(0, cur_g - og)
+        el = SPIRIT_ELEMENTS.get(selected.get("element", "fire"), SPIRIT_ELEMENTS["fire"])
+        lv = int(selected.get("level", 1))
+        aff = int(selected.get("affinity", 0))
+        pw = compute_spirit_power(selected, max_slots)
+        train_cost = spirit_train_cost(selected)
+        sk = selected.get("skill") if isinstance(selected.get("skill"), dict) else None
+        charges = int(selected.get("skillDesignCharges", 0))
+        detail_lines = [
+            f"선택 정령: {format_spirit_badge(selected)}",
+            f"핵심 효과: **{el['role']}**",
+            f"위력: **x{pw:.2f}** (성장 승급 보너스 **+{steps * 12}%** · Lv.{lv}/{SPIRIT_MAX_LEVEL} · 유대 {aff}/100)",
+        ]
+        if sk:
+            ai_badge = " [개화]" if sk.get("aiGenerated") else " [기본 스킬]"
+            detail_lines.append(
+                f"고유 스킬: **{sk['name']}**{ai_badge} (기력 {sk.get('stmCost', 0)} · 쿨 {sk.get('cooldown', 0)}T)\n  └ {sk.get('description', '')}"
+            )
+        detail_lines.append(f"스킬 개화 기회: **{charges}회** *(계약·승급·5레벨 성장마다 +1)*")
+        detail_lines.append(f"훈련 비용: **{train_cost:,} G** (+EXP · 유대 +5)")
+        if cur_g < len(SPIRIT_GRADES) - 1:
+            g_cfg = SPIRIT_GRADES[cur_g]
+            nxt_name = SPIRIT_GRADES[cur_g + 1]["name"]
+            detail_lines.append(
+                f"다음 승급 (**{g_cfg['name']} → {nxt_name}**): Lv.{g_cfg['reqLevel']} · 유대 {g_cfg['reqAffinity']} · **{g_cfg['promoteGold']:,} G**"
+            )
+        else:
+            detail_lines.append("최고 등급(**최상급**)에 도달했습니다.")
+        embed.add_field(name="선택 정령 상세", value="\n".join(detail_lines)[:1024], inline=False)
+
+    embed.set_footer(text="정령 1마리 = 고유 스킬 1개 (정령 없음 = 스킬 없음) · 계약/승급/5레벨 성장 시 스킬 개화 해금")
+
+    view = _new_view()
+    uid = player["userId"]
+    btn_row = 0
+    if spirits:
+        options = []
+        for sp in spirits[:25]:
+            el = SPIRIT_ELEMENTS.get(sp.get("element", "fire"), SPIRIT_ELEMENTS["fire"])
+            g_name = SPIRIT_GRADES[max(0, min(len(SPIRIT_GRADES) - 1, int(sp.get("grade", 0))))]["name"]
+            pw = compute_spirit_power(sp, max_slots)
+            options.append(
+                discord.SelectOption(
+                    label=f"{el['emoji']} {sp['name']} ({el['name']} · {g_name})"[:100],
+                    value=sp["id"],
+                    description=f"Lv.{sp.get('level', 1)} · 유대 {sp.get('affinity', 0)} · 위력 x{pw:.2f}"[:100],
+                    default=bool(selected and sp.get("id") == selected.get("id")),
+                )
+            )
+        view.add_item(
+            discord.ui.Select(
+                custom_id=_cid(uid, "spirit_pick"),
+                placeholder="관리할 정령 선택",
+                options=options,
+                row=0,
+            )
+        )
+        btn_row = 1
+
+    can_contract = len(spirits) < max_slots and gold >= SPIRIT_CONTRACT_GOLD_COST
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(uid, "spirit_contract"),
+            label=f"정령 계약 ({SPIRIT_CONTRACT_GOLD_COST:,}G)",
+            style=discord.ButtonStyle.success,
+            disabled=not can_contract,
+            row=btn_row,
+        )
+    )
+
+    sid = selected["id"] if selected else "none"
+    train_cost = spirit_train_cost(selected) if selected else 0
+    can_train = bool(selected) and gold >= train_cost
+    can_promote = False
+    if selected:
+        cur_g = int(selected.get("grade", 0))
+        if cur_g < len(SPIRIT_GRADES) - 1:
+            g_cfg = SPIRIT_GRADES[cur_g]
+            can_promote = (
+                int(selected.get("level", 1)) >= int(g_cfg["reqLevel"])
+                and int(selected.get("affinity", 0)) >= int(g_cfg["reqAffinity"])
+                and gold >= int(g_cfg["promoteGold"])
+            )
+
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(uid, "spirit_rename_modal", sid),
+            label="이름 변경",
+            style=discord.ButtonStyle.secondary,
+            disabled=not bool(selected),
+            row=btn_row,
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(uid, "spirit_train", sid),
+            label=f"훈련 ({train_cost:,}G)" if selected else "훈련",
+            style=discord.ButtonStyle.primary,
+            disabled=not can_train,
+            row=btn_row,
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(uid, "spirit_promote", sid),
+            label="승급",
+            style=discord.ButtonStyle.primary,
+            disabled=not can_promote,
+            row=btn_row,
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(uid, "spirit_release_ask", sid),
+            label="방생",
+            style=discord.ButtonStyle.danger,
+            disabled=not bool(selected),
+            row=btn_row,
+        )
+    )
+    charges = int(selected.get("skillDesignCharges", 0)) if selected else 0
+    ai_label = f"✨ 스킬 개화 ({charges}회)" if charges > 0 else "✨ 스킬 개화 (계약·성장 시 해금)"
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(uid, "spirit_skill_modal", sid),
+            label=ai_label[:80],
+            style=discord.ButtonStyle.success if charges > 0 else discord.ButtonStyle.secondary,
+            disabled=not (selected and charges > 0),
+            row=btn_row + 1,
+        )
+    )
+    return embed, view
+
+
+def build_spirit_release_confirm_view(player: dict[str, Any], spirit: dict[str, Any]) -> tuple[discord.Embed, discord.ui.View]:
+    max_slots = max(1, int(player.get("spiritMaxSlots", 1) or 1))
+    embed = discord.Embed(
+        color=COLORS["danger"],
+        title="정령 방생 확인",
+        description=(
+            f"{format_spirit_line(spirit, max_slots)}\n\n"
+            "계약을 해지하면 정령의 **레벨·유대감·승급 성장 보너스가 영구적으로 사라집니다**.\n"
+            "정말로 방생하시겠습니까?"
+        ),
+    )
+    view = _new_view()
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(player["userId"], "spirit_release_confirm", spirit["id"]),
+            label="방생 확정",
+            style=discord.ButtonStyle.danger,
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            custom_id=_cid(player["userId"], "spirit_release_cancel", spirit["id"]),
+            label="취소",
+            style=discord.ButtonStyle.secondary,
+        )
+    )
+    return embed, view
+

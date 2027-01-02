@@ -7,6 +7,7 @@ import time
 from typing import Any
 
 from .formulas import (
+    _promote_player_record_hidden,
     apply_damage_with_mitigation,
     compute_derived_stats,
     create_ai_ally_combatant,
@@ -21,6 +22,8 @@ from .game_data import (
     HIDDEN_CLASS_IDS,
     HIDDEN_UNLOCK_REQ,
     RARE_UNLOCK_REQ,
+    SPIRIT_ELEMENTS,
+    SPIRIT_LAKE_CHANCE,
     STARTER_CLASS,
     get_class_meta,
     get_consumable_by_id,
@@ -30,6 +33,7 @@ from .game_data import (
     get_monster_by_id,
     is_rare_class,
 )
+from .spirits import ensure_spiritist_fields, get_spirit_slot_multiplier, grant_spirits_battle_exp
 from .storage import account_has_hidden_class, get_player, set_player
 
 _active_sessions: dict[str, dict[str, Any]] = {}
@@ -37,6 +41,7 @@ _user_to_session: dict[str, str] = {}
 _party_rooms: dict[str, dict[str, Any]] = {}
 _pvp_invites: dict[str, dict[str, Any]] = {}
 _pvp_sessions: dict[str, dict[str, Any]] = {}
+_spirit_lake_offers: dict[str, float] = {}
 
 COMBAT_TIMEOUT_SEC = 10 * 60
 ROOM_TIMEOUT_SEC = 15 * 60
@@ -53,9 +58,46 @@ def _prune_expired() -> None:
     stale_invites = [iid for iid, inv in _pvp_invites.items() if now - inv.get("updatedAt", now) > COMBAT_TIMEOUT_SEC]
     for iid in stale_invites:
         _pvp_invites.pop(iid, None)
+    stale_lakes = [uid for uid, ts in _spirit_lake_offers.items() if now - ts > COMBAT_TIMEOUT_SEC]
+    for uid in stale_lakes:
+        _spirit_lake_offers.pop(uid, None)
     stale_pvp = [pid for pid, ps in _pvp_sessions.items() if now - ps.get("updatedAt", now) > COMBAT_TIMEOUT_SEC]
     for pid in stale_pvp:
         _pvp_sessions.pop(pid, None)
+
+
+def accept_spirit_lake(user_id: str | int) -> tuple[bool, str, dict[str, Any] | None]:
+    """정령의 호수에 진입해 정령사로 각성 (태생 최대 계약 정령 수 추첨)."""
+    _prune_expired()
+    uid = str(user_id)
+    if uid not in _spirit_lake_offers:
+        return False, "정령의 호수가 이미 자취를 감췄습니다.", None
+    player = get_player(uid)
+    if not player:
+        _spirit_lake_offers.pop(uid, None)
+        return False, "캐릭터 정보를 찾을 수 없습니다.", None
+    if player.get("classId") != "mage":
+        _spirit_lake_offers.pop(uid, None)
+        return False, "마법사 계열 상태에서만 정령의 호수에 들어갈 수 있습니다.", None
+    _spirit_lake_offers.pop(uid, None)
+    meta = get_class_meta("spiritist")
+    _promote_player_record_hidden(player, meta)
+    ensure_spiritist_fields(player, force_reroll_slots=True)
+    d = compute_derived_stats(player)
+    player["hp"] = d["maxHp"]
+    player["stm"] = d["maxStm"]
+    set_player(player)
+    slots = int(player.get("spiritMaxSlots", 1))
+    mult = get_spirit_slot_multiplier(slots)
+    return (
+        True,
+        f"✨ 신비한 **정령의 호수**가 당신을 받아들였습니다!\n**[희귀] 정령사**로 각성했습니다.\n• 태생 최대 계약 정령: **{slots}마리** (정령 위력 **x{mult:g}**)\n• `/정령` 명령어로 첫 정령과 계약하고 이름을 지어주세요!",
+        player,
+    )
+
+
+def dismiss_spirit_lake(user_id: str | int) -> None:
+    _spirit_lake_offers.pop(str(user_id), None)
 
 
 def _now() -> float:
@@ -353,8 +395,11 @@ def _get_def_down_pct(target: dict[str, Any]) -> float:
 
 
 def _effective_dodge_pct(unit: dict[str, Any]) -> float:
+    base = float(unit.get("baseDodgePct", 0.0))
+    if unit.get("activeSpirit") == "storm" and unit.get("spiritTurns", 0) > 0:
+        base += 12.0
     bonus = float(unit.get("dodgeBonusPct", 0.0)) if unit.get("buffTurns", 0) > 0 else 0.0
-    return min(85.0, bonus)
+    return min(85.0, base + bonus)
 
 
 _NEGATIVE_STATUS_FIELDS = (
@@ -455,12 +500,14 @@ def _promote_hidden(actor: dict[str, Any], new_class_id: str, reason_text: str, 
     actor["promotedTo"] = new_meta["name"]
     actor["promotedReason"] = reason_text
     actor["skills"] = list(new_meta["skills"])[:3]
+    base_player_name = actor["name"].rsplit(" (", 1)[0] if " (" in actor.get("name", "") else actor.get("name", "")
+    actor["name"] = f"{base_player_name} ({new_meta['name']})"
     if new_class_id == "saint":
         actor["healBonusPct"] = float(actor.get("healBonusPct", 0.0)) + 40.0
         actor["shieldBonusPct"] = float(actor.get("shieldBonusPct", 0.0)) + 40.0
         actor["regenPct"] = float(actor.get("regenPct", 0.0)) + 6.0
     elif new_class_id == "shaman":
-        actor["statusProcBonus"] = float(actor.get("statusProcBonus", 0.0)) + 0.20
+        actor["statusProcBonus"] = float(actor.get("statusProcBonus", 0.0)) + 0.25
     elif new_class_id == "poison_king":
         actor["seepingPoison"] = True
     elif new_class_id == "predator":
@@ -471,14 +518,19 @@ def _promote_hidden(actor: dict[str, Any], new_class_id: str, reason_text: str, 
     elif new_class_id == "brawler":
         is_unarmed = bool(actor.get("unarmed"))
         actor["alwaysPriority"] = is_unarmed
-        actor["passiveDmgReducePct"] = 25.0 if is_unarmed else 0.0
+        actor["passiveDmgReducePct"] = 15.0 if is_unarmed else 0.0
     elif new_class_id == "pirate":
         actor["ignoreDefBonusPct"] = float(actor.get("ignoreDefBonusPct", 0.0)) + 10.0
         actor["regenPct"] = float(actor.get("regenPct", 0.0)) + 4.0
         actor["goldBonusPct"] = 30.0
+    elif new_class_id == "spiritist":
+        actor["statusProcBonus"] = float(actor.get("statusProcBonus", 0.0)) + 0.15
+        actor["turnStmRegen"] = int(actor.get("turnStmRegen", 0)) + 4
     elif new_class_id == "golem":
         actor["physPower"] = 0
         actor["magPower"] = 0
+        actor["maxStm"] = 0
+        actor["stm"] = 0
         actor["critImmune"] = True
         actor["statusImmune"] = True
         actor["regenPct"] = float(actor.get("regenPct", 0.0)) + 7.5
@@ -499,6 +551,8 @@ def _promote_hidden(actor: dict[str, Any], new_class_id: str, reason_text: str, 
                 tp["statPoints"] = int(tp.get("statPoints", 0)) + refund
             invested["physAtk"] = 0
             invested["magAtk"] = 0
+            invested["vit"] = invested.get("vit", 0) + invested.get("stm", 0)
+            invested["stm"] = 0
         tp["baseStats"] = {k: int(new_base[k]) + invested[k] for k in new_base}
         set_player(tp)
     if is_rare_class(new_class_id):
@@ -786,7 +840,13 @@ def _execute_skill(
                     logs.append(f"{attacker['name']} [{_undying_tag(attacker)}] 체력 1로 생존!")
             else:
                 counter_raw = max(1, round(tgt["physPower"] * (tgt["reflectPct"] / 100.0)))
-                c_res = resolve_damage(raw_power=counter_raw, target_def=attacker["def"], crit_chance=tgt["critChance"], crit_damage=tgt["critDamage"])
+                c_res = resolve_damage(
+                    raw_power=counter_raw,
+                    target_def=attacker["def"],
+                    crit_chance=tgt["critChance"],
+                    crit_damage=tgt["critDamage"],
+                    target_crit_immune=bool(attacker.get("critImmune") or attacker.get("classId") == "golem"),
+                )
                 if not c_res["dodged"]:
                     c_mit = apply_damage_with_mitigation(attacker, c_res["damage"])
                     logs.append(f"{tgt['name']} [패링 반격] -> {attacker['name']} {c_mit['hpLost']}!")
@@ -840,6 +900,7 @@ def _execute_skill(
                 extra_crit_damage=extra_cd,
                 attacker_dmg_buff_pct=dmg_buff,
                 multiplier=6.0,
+                target_crit_immune=bool(target.get("critImmune") or target.get("classId") == "golem"),
             )
             if res["dodged"]:
                 logs.append(f"{actor['name']} [흉내 → 초(超)-일격] -> {target['name']} 회피!")
@@ -872,6 +933,7 @@ def _execute_skill(
                     extra_crit_damage=extra_cd,
                     attacker_dmg_buff_pct=dmg_buff,
                     multiplier=1.25,
+                    target_crit_immune=bool(target.get("critImmune") or target.get("classId") == "golem"),
                 )
                 if res["dodged"]:
                     dodges += 1
@@ -903,6 +965,7 @@ def _execute_skill(
             extra_crit_damage=extra_cd,
             attacker_dmg_buff_pct=dmg_buff,
             multiplier=4.5,
+            target_crit_immune=bool(target.get("critImmune") or target.get("classId") == "golem"),
         )
         if res["dodged"]:
             logs.append(f"{actor['name']} [흉내 → 초(超)-마나샷] -> {target['name']} 회피!")
@@ -911,16 +974,19 @@ def _execute_skill(
         logs.append(f"{actor['name']} [흉내 → 초(超)-마나샷] -> {target['name']} {mit['hpLost']}{' 치명타!' if res['isCrit'] else ''}")
         _hit_reactions(actor, target, mit)
         if target["hp"] > 0:
-            st = random.choice(("burn", "freeze", "paralyze"))
-            if st == "burn":
-                target["burnTurns"] = max(target.get("burnTurns", 0), 2)
-                logs.append(f"{target['name']} 화상 (2턴 · 턴당 체력 5% + 마법 피해 -20%)")
-            elif st == "freeze":
-                target["freezeTurns"] = max(target.get("freezeTurns", 0), 2)
-                logs.append(f"{target['name']} 빙결 (2턴 · 선공 불가/공격 -20%)")
+            if _is_status_immune(target):
+                logs.append(f"{target['name']} [부동(不動)] 상태이상 면역!")
             else:
-                target["paralyzeTurns"] = max(target.get("paralyzeTurns", 0), 2)
-                logs.append(f"{target['name']} 마비 (2턴 · 30% 공격 불가)")
+                st = random.choice(("burn", "freeze", "paralyze"))
+                if st == "burn":
+                    target["burnTurns"] = max(target.get("burnTurns", 0), 2)
+                    logs.append(f"{target['name']} 화상 (2턴 · 턴당 체력 5% + 마법 피해 -20%)")
+                elif st == "freeze":
+                    target["freezeTurns"] = max(target.get("freezeTurns", 0), 2)
+                    logs.append(f"{target['name']} 빙결 (2턴 · 선공 불가/공격 -20%)")
+                else:
+                    target["paralyzeTurns"] = max(target.get("paralyzeTurns", 0), 2)
+                    logs.append(f"{target['name']} 마비 (2턴 · 30% 공격 불가)")
             _on_hit_engravings(actor, target, mit["hpLost"])
         return
 
@@ -1004,6 +1070,7 @@ def _execute_skill(
                 extra_crit_damage=actor["critDmgBonus"] if actor.get("buffTurns", 0) > 0 else 0,
                 attacker_dmg_buff_pct=actor["damageBuffPct"] if actor.get("buffTurns", 0) > 0 else 0,
                 multiplier=mult,
+                target_crit_immune=bool(target.get("critImmune") or target.get("classId") == "golem"),
             )
             if res["dodged"]:
                 logs.append(f"  └ {target['name']} 회피!")
@@ -1013,20 +1080,23 @@ def _execute_skill(
             crit_txt = " 치명타!" if res["isCrit"] else ""
             st_name = ""
             if target["hp"] > 0:
-                elem = random.choice(("burn", "freeze", "paralyze", "poison"))
-                if elem == "burn":
-                    target["burnTurns"] = max(target.get("burnTurns", 0), 2)
-                    st_name = " · 화상 2턴(턴당 5% + 마법 피해 -20%)"
-                elif elem == "freeze":
-                    target["freezeTurns"] = max(target.get("freezeTurns", 0), 2)
-                    st_name = " · 빙결 2턴(선공 불가 + 공격력 -20%)"
-                elif elem == "paralyze":
-                    target["paralyzeTurns"] = max(target.get("paralyzeTurns", 0), 2)
-                    st_name = " · 마비 2턴(30% 공격 불가)"
+                if _is_status_immune(target):
+                    st_name = " · [부동(不動)] 상태이상 면역!"
                 else:
-                    target["poisonTurns"] = max(target.get("poisonTurns", 0), 2)
-                    target["poisonPct"] = max(float(target.get("poisonPct", 0.0)), 5.0)
-                    st_name = " · 독 2턴(턴당 5% + 물리 피해 -20%)"
+                    elem = random.choice(("burn", "freeze", "paralyze", "poison"))
+                    if elem == "burn":
+                        target["burnTurns"] = max(target.get("burnTurns", 0), 2)
+                        st_name = " · 화상 2턴(턴당 5% + 마법 피해 -20%)"
+                    elif elem == "freeze":
+                        target["freezeTurns"] = max(target.get("freezeTurns", 0), 2)
+                        st_name = " · 빙결 2턴(선공 불가 + 공격력 -20%)"
+                    elif elem == "paralyze":
+                        target["paralyzeTurns"] = max(target.get("paralyzeTurns", 0), 2)
+                        st_name = " · 마비 2턴(30% 공격 불가)"
+                    else:
+                        target["poisonTurns"] = max(target.get("poisonTurns", 0), 2)
+                        target["poisonPct"] = max(float(target.get("poisonPct", 0.0)), 5.0)
+                        st_name = " · 독 2턴(턴당 5% + 물리 피해 -20%)"
             logs.append(f"  └ {target['name']} {mit['hpLost']}{crit_txt}{st_name}")
             _hit_reactions(actor, target, mit)
             _on_hit_engravings(actor, target, mit["hpLost"])
@@ -1038,6 +1108,9 @@ def _execute_skill(
         living_enemies = [e for e in enemies if e["hp"] > 0]
         target = next((e for e in living_enemies if e["id"] == preferred_target_id), None) or (living_enemies[0] if living_enemies else None)
         if not target:
+            return
+        if _is_status_immune(target):
+            logs.append(f"{actor['name']} [망령의 저주] -> {target['name']} [부동(不動)] 상태이상 면역!")
             return
         turns = int(skill.get("durationTurns", 3))
         target["burnTurns"] = max(target.get("burnTurns", 0), turns)
@@ -1081,6 +1154,7 @@ def _execute_skill(
             extra_crit_damage=actor["critDmgBonus"] if actor.get("buffTurns", 0) > 0 else 0,
             attacker_dmg_buff_pct=actor["damageBuffPct"] if actor.get("buffTurns", 0) > 0 else 0,
             multiplier=mult,
+            target_crit_immune=bool(target.get("critImmune") or target.get("classId") == "golem"),
         )
         if res["dodged"]:
             logs.append(f"{actor['name']} [영혼 수확] -> {target['name']} 회피!")
@@ -1164,6 +1238,7 @@ def _execute_skill(
             extra_crit_damage=actor["critDmgBonus"] if actor.get("buffTurns", 0) > 0 else 0,
             attacker_dmg_buff_pct=actor["damageBuffPct"] if actor.get("buffTurns", 0) > 0 else 0,
             multiplier=float(stacks) * 0.8,
+            target_crit_immune=bool(target.get("critImmune") or target.get("classId") == "golem"),
         )
         hit_dmg = max(1, round(res["damage"] * ammo_mult)) if ammo_mult > 1.0 else res["damage"]
         mit = apply_damage_with_mitigation(target, hit_dmg)
@@ -1213,6 +1288,7 @@ def _execute_skill(
             extra_crit_damage=actor["critDmgBonus"] if actor.get("buffTurns", 0) > 0 else 0,
             attacker_dmg_buff_pct=actor["damageBuffPct"] if actor.get("buffTurns", 0) > 0 else 0,
             multiplier=mult,
+            target_crit_immune=bool(target.get("critImmune") or target.get("classId") == "golem"),
         )
         if res["dodged"]:
             logs.append(f"{actor['name']} [포식 폭주] -> {target['name']} 회피!")
@@ -1263,7 +1339,8 @@ def _execute_skill(
                     extra_crit_chance=extra_cc,
                     extra_crit_damage=extra_cd,
                     attacker_dmg_buff_pct=dmg_buff,
-                    multiplier=float(skill.get("multiplier", 1.2)),
+                    multiplier=float(skill.get("multiplier", 0.9)),
+                    target_crit_immune=bool(target.get("critImmune") or target.get("classId") == "golem"),
                 )
                 if res["dodged"]:
                     dodges += 1
@@ -1297,7 +1374,9 @@ def _execute_skill(
             return
 
         if kind == "pirate_cannon":
-            mult = float(skill.get("multiplier", 5.0))
+            mult = float(skill.get("multiplier", 3.8))
+            stun_chance = float(skill.get("stunChance", 0.25))
+            stun_turns = int(skill.get("stunTurns", 1))
             logs.append(f"{actor['name']} [{skill['name']}] 일제 포격! (전체 {round(mult * 100)}% 물리 피해)")
             for e in living_enemies:
                 res = resolve_damage(
@@ -1314,6 +1393,7 @@ def _execute_skill(
                     extra_crit_damage=extra_cd,
                     attacker_dmg_buff_pct=dmg_buff,
                     multiplier=mult,
+                    target_crit_immune=bool(e.get("critImmune") or e.get("classId") == "golem"),
                 )
                 if res["dodged"]:
                     logs.append(f"  └ {e['name']} 회피!")
@@ -1331,6 +1411,8 @@ def _execute_skill(
                         else:
                             e["burnTurns"] = max(e.get("burnTurns", 0), 2)
                             logs.append(f"    └ {e['name']} 화상 2턴!")
+                    if stun_chance > 0:
+                        _try_apply_stun(e, stun_chance, stun_turns, logs, proc_bonus)
                     _on_hit_engravings(actor, e, mit["hpLost"])
                 else:
                     _check_hidden_unlocks_on_kill(actor, e, skill, logs, is_pvp=is_pvp, hp_snapshot=pre_kill_hp)
@@ -1435,7 +1517,181 @@ def _execute_skill(
         )
         return
 
-    # 골렘 2스킬: 오펜스
+    # 정령사 고유 정령 스킬 (정령 1마리 = 1스킬, 정령 위력 비례 + 속성별 핵심 효과)
+    if kind == "custom_spirit_skill":
+        living_enemies = [e for e in enemies if e["hp"] > 0]
+        sp_id = skill.get("spiritId")
+        sp = next((x for x in (actor.get("spirits") or []) if x.get("id") == sp_id), None)
+        if not sp:
+            logs.append(f"{actor['name']} [{skill['name']}] — 계약된 정령이 응답하지 않습니다.")
+            return
+        el = sp.get("element", skill.get("element", "fire"))
+        el_meta = SPIRIT_ELEMENTS.get(el, SPIRIT_ELEMENTS["fire"])
+        el_emoji = el_meta["emoji"]
+        pw = float(sp.get("power", 1.0))
+        tgt_type = skill.get("targetType", "single_enemy")
+        hits = max(1, min(3, int(skill.get("hits", 1))))
+        mult = float(skill.get("multiplier", 0.0))
+        ign_def = min(90.0, float(actor.get("ignoreDefBonusPct", 0.0)) + float(skill.get("ignoreDefPct", 0.0)))
+        dmg_buff = float(actor["damageBuffPct"] if actor.get("buffTurns", 0) > 0 else 0.0)
+        proc_bonus = float(actor.get("statusProcBonus", 0.0))
+        st_chance = min(1.0, float(skill.get("statusChance", 0.25)) + proc_bonus)
+        st_turns = max(1, min(3, int(skill.get("statusTurns", 2))))
+        pre_kill_hp = actor["hp"]
+
+        def _apply_element_proc_enemy(tgt: dict[str, Any]) -> str:
+            if el == "earth" or tgt["hp"] <= 0 or _is_status_immune(tgt):
+                return ""
+            if random.random() >= st_chance:
+                return ""
+            if el == "fire":
+                tgt["burnTurns"] = max(tgt.get("burnTurns", 0), st_turns)
+                return f"화상{st_turns}T"
+            if el == "ice":
+                tgt["freezeTurns"] = max(tgt.get("freezeTurns", 0), st_turns)
+                return f"빙결{st_turns}T"
+            if el == "lightning":
+                tgt["paralyzeTurns"] = max(tgt.get("paralyzeTurns", 0), st_turns)
+                return f"마비{st_turns}T"
+            if el == "storm":
+                tgt["bleedTurns"] = max(tgt.get("bleedTurns", 0), st_turns)
+                return f"출혈{st_turns}T"
+            return ""
+
+        logs.append(f"{actor['name']} {el_emoji}[{sp['name']} · {skill['name']}] 발동!")
+        total_dmg = 0
+        if tgt_type == "all_enemies" and mult > 0 and living_enemies:
+            for e in living_enemies:
+                e_dmg = 0
+                e_crit = False
+                e_tags: list[str] = []
+                for _ in range(hits):
+                    if e["hp"] <= 0:
+                        break
+                    res = resolve_damage(
+                        raw_power=actor["magPower"],
+                        target_def=e["def"],
+                        target_dodge_pct=_effective_dodge_pct(e),
+                        target_def_down_pct=_get_def_down_pct(e),
+                        target_vuln_pct=e["vulnPct"] if e.get("buffTurns", 0) > 0 else 0,
+                        ignore_def_pct=ign_def,
+                        attacker_atk_down_pct=_get_atk_down_pct(actor, "magical"),
+                        crit_chance=actor["critChance"],
+                        crit_damage=actor["critDamage"],
+                        extra_crit_chance=actor["critChanceBonus"] if actor.get("buffTurns", 0) > 0 else 0,
+                        extra_crit_damage=actor["critDmgBonus"] if actor.get("buffTurns", 0) > 0 else 0,
+                        attacker_dmg_buff_pct=dmg_buff,
+                        multiplier=mult * pw,
+                        target_crit_immune=bool(e.get("critImmune") or e.get("classId") == "golem"),
+                    )
+                    if res["dodged"]:
+                        continue
+                    mit = apply_damage_with_mitigation(e, res["damage"])
+                    e["lastDamagedById"] = actor["id"]
+                    e_dmg += mit["hpLost"]
+                    total_dmg += mit["hpLost"]
+                    if res["isCrit"]:
+                        e_crit = True
+                    _hit_reactions(actor, e, mit)
+                if e_dmg > 0 and e["hp"] > 0:
+                    st = _apply_element_proc_enemy(e)
+                    if st:
+                        e_tags.append(st)
+                    if skill.get("defDownPct", 0) > 0 and not _is_status_immune(e):
+                        e["defDownTurns"] = max(e.get("defDownTurns", 0), 2)
+                        e["defDownPct"] = max(e.get("defDownPct", 0), int(skill["defDownPct"]))
+                        e_tags.append(f"방깎{int(skill['defDownPct'])}%")
+                    if skill.get("atkDownPct", 0) > 0 and not _is_status_immune(e):
+                        e["atkDownTurns"] = max(e.get("atkDownTurns", 0), 2)
+                        e["atkDownPct"] = max(e.get("atkDownPct", 0), int(skill["atkDownPct"]))
+                        e_tags.append(f"공깎{int(skill['atkDownPct'])}%")
+                    _on_hit_engravings(actor, e, e_dmg)
+                elif e["hp"] <= 0:
+                    _check_hidden_unlocks_on_kill(actor, e, skill, logs, is_pvp=is_pvp, hp_snapshot=pre_kill_hp)
+                tag_str = f" ({'/'.join(e_tags)})" if e_tags else ""
+                logs.append(f"  └ {e['name']} {e_dmg}{' 치명!' if e_crit else ''}{tag_str}" if e_dmg > 0 else f"  └ {e['name']} 회피!")
+        elif tgt_type == "single_enemy" and mult > 0 and living_enemies:
+            target = next((e for e in living_enemies if e["id"] == preferred_target_id), None) or living_enemies[0]
+            e_tags = []
+            e_crit = False
+            for _ in range(hits):
+                if target["hp"] <= 0:
+                    rem = [e for e in enemies if e["hp"] > 0]
+                    if not rem:
+                        break
+                    target = rem[0]
+                res = resolve_damage(
+                    raw_power=actor["magPower"],
+                    target_def=target["def"],
+                    target_dodge_pct=_effective_dodge_pct(target),
+                    target_def_down_pct=_get_def_down_pct(target),
+                    target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
+                    ignore_def_pct=ign_def,
+                    attacker_atk_down_pct=_get_atk_down_pct(actor, "magical"),
+                    crit_chance=actor["critChance"],
+                    crit_damage=actor["critDamage"],
+                    extra_crit_chance=actor["critChanceBonus"] if actor.get("buffTurns", 0) > 0 else 0,
+                    extra_crit_damage=actor["critDmgBonus"] if actor.get("buffTurns", 0) > 0 else 0,
+                    attacker_dmg_buff_pct=dmg_buff,
+                    multiplier=mult * pw,
+                    target_crit_immune=bool(target.get("critImmune") or target.get("classId") == "golem"),
+                )
+                if res["dodged"]:
+                    logs.append(f"  └ {target['name']} 회피!")
+                    continue
+                mit = apply_damage_with_mitigation(target, res["damage"])
+                target["lastDamagedById"] = actor["id"]
+                total_dmg += mit["hpLost"]
+                if res["isCrit"]:
+                    e_crit = True
+                _hit_reactions(actor, target, mit)
+                if target["hp"] <= 0:
+                    _check_hidden_unlocks_on_kill(actor, target, skill, logs, is_pvp=is_pvp, hp_snapshot=pre_kill_hp)
+            if total_dmg > 0 and target["hp"] > 0:
+                st = _apply_element_proc_enemy(target)
+                if st:
+                    e_tags.append(st)
+                if skill.get("defDownPct", 0) > 0 and not _is_status_immune(target):
+                    target["defDownTurns"] = max(target.get("defDownTurns", 0), 2)
+                    target["defDownPct"] = max(target.get("defDownPct", 0), int(skill["defDownPct"]))
+                    e_tags.append(f"방깎{int(skill['defDownPct'])}%")
+                if skill.get("atkDownPct", 0) > 0 and not _is_status_immune(target):
+                    target["atkDownTurns"] = max(target.get("atkDownTurns", 0), 2)
+                    target["atkDownPct"] = max(target.get("atkDownPct", 0), int(skill["atkDownPct"]))
+                    e_tags.append(f"공깎{int(skill['atkDownPct'])}%")
+                _on_hit_engravings(actor, target, total_dmg)
+            if total_dmg > 0:
+                tag_str = f" ({'/'.join(e_tags)})" if e_tags else ""
+                logs.append(f"  └ {target['name']} {total_dmg}{' 치명!' if e_crit else ''}{tag_str}")
+
+        # 자가 효과: 대지는 확률 방어막(shield), 다른 속성은 지정된 보조 효과 적용
+        self_parts: list[str] = []
+        sh_pct = float(skill.get("shieldPct", 0) or 0)
+        if el == "earth":
+            if sh_pct <= 0:
+                sh_pct = 12.0
+            if random.random() < st_chance:
+                sh_amt = max(1, round(actor["maxHp"] * min(0.35, (sh_pct / 100.0) * (0.75 + 0.25 * pw))))
+                actor["shield"] += sh_amt
+                self_parts.append(f"방어막 +{sh_amt}")
+        elif sh_pct > 0:
+            sh_amt = max(1, round(actor["maxHp"] * min(0.25, (sh_pct / 100.0) * (0.75 + 0.25 * pw))))
+            actor["shield"] += sh_amt
+            self_parts.append(f"방어막 +{sh_amt}")
+        if skill.get("healPct", 0) > 0:
+            hl = max(1, round(actor["maxHp"] * min(0.25, (float(skill["healPct"]) / 100.0) * (0.75 + 0.25 * pw))))
+            actor["hp"] = min(actor["maxHp"], actor["hp"] + hl)
+            self_parts.append(f"HP +{hl}")
+        if skill.get("buffTurns", 0) > 0:
+            bt = int(skill["buffTurns"])
+            actor["buffTurns"] = max(actor.get("buffTurns", 0), bt)
+            actor["damageBuffPct"] = max(actor.get("damageBuffPct", 0), min(40, round(12 * min(2.0, 0.7 + 0.3 * pw))))
+            self_parts.append(f"공격 버프 {bt}T")
+        if self_parts:
+            logs.append(f"  └ 효과: {' · '.join(self_parts)}")
+        return
+
+    # 골렘 2스킬: 오펜스 (방어력 무시 +50%)
     if kind == "golem_offense":
         living_enemies = [e for e in enemies if e["hp"] > 0]
         target = next((e for e in living_enemies if e["id"] == preferred_target_id), None) or (living_enemies[0] if living_enemies else None)
@@ -1447,13 +1703,14 @@ def _execute_skill(
         total_raw = max(1, round((stored + base_from_def) * def_amp))
         actor["storedOffenseDamage"] = 0
         pre_kill_hp = actor["hp"]
+        ign_def = min(90.0, float(actor.get("ignoreDefBonusPct", 0.0)) + float(skill.get("ignoreDefPct", 50.0)))
         res = resolve_damage(
             raw_power=total_raw,
             target_def=target["def"],
             target_dodge_pct=_effective_dodge_pct(target),
             target_def_down_pct=_get_def_down_pct(target),
             target_vuln_pct=target["vulnPct"] if target.get("buffTurns", 0) > 0 else 0,
-            ignore_def_pct=float(actor.get("ignoreDefBonusPct", 0.0)),
+            ignore_def_pct=ign_def,
             crit_chance=actor["critChance"],
             crit_damage=actor["critDamage"],
             multiplier=1.0,
@@ -1465,7 +1722,7 @@ def _execute_skill(
         mit = apply_damage_with_mitigation(target, res["damage"])
         target["lastDamagedById"] = actor["id"]
         crit_txt = " 치명타!" if res["isCrit"] else ""
-        logs.append(f"{actor['name']} [오펜스] (저장 {stored} 방출) -> {target['name']} {mit['hpLost']}{crit_txt}")
+        logs.append(f"{actor['name']} [오펜스] (저장 {stored} 방출 · 방무 {ign_def:g}%) -> {target['name']} {mit['hpLost']}{crit_txt}")
         _hit_reactions(actor, target, mit)
         _on_hit_engravings(actor, target, mit["hpLost"])
         if target["hp"] <= 0:
@@ -1582,6 +1839,13 @@ def _execute_skill(
                     ft = int(skill.get("freezeTurns", 2))
                     target["freezeTurns"] = max(target.get("freezeTurns", 0), ft)
                     logs.append(f"{target['name']} 빙결 {ft}턴!")
+            if skill.get("paralyzeChance") and random.random() < min(1.0, float(skill["paralyzeChance"]) + proc_bonus):
+                if _is_status_immune(target):
+                    logs.append(f"{target['name']} [부동(不動)] 마비 면역!")
+                else:
+                    pt = int(skill.get("paralyzeTurns", 2))
+                    target["paralyzeTurns"] = max(target.get("paralyzeTurns", 0), pt)
+                    logs.append(f"{target['name']} 마비 {pt}턴!")
             if total_dmg > 0:
                 if actor.get("seepingPoison"):
                     _add_poison_stack(target, 1, logs, source="스며드는 독")
@@ -1626,6 +1890,9 @@ def _execute_human_action(
         return
 
     if not action or action == "attack":
+        if actor.get("classId") == "golem":
+            logs.append(f"{actor['name']} 골렘은 기본 공격을 사용할 수 없습니다.")
+            return
         if actor.get("paralyzeTurns", 0) > 0 and random.random() < 0.30:
             logs.append(f"{actor['name']} 마비로 공격 불가!")
             return
@@ -1682,7 +1949,13 @@ def _execute_human_action(
                         logs.append(f"{actor['name']} [{_undying_tag(actor)}] 치명적인 피해를 버텨 체력 1로 생존!")
                 else:
                     counter_raw = max(1, round(target["physPower"] * (target["reflectPct"] / 100.0)))
-                    c_res = resolve_damage(raw_power=counter_raw, target_def=actor["def"], crit_chance=target["critChance"], crit_damage=target["critDamage"])
+                    c_res = resolve_damage(
+                        raw_power=counter_raw,
+                        target_def=actor["def"],
+                        crit_chance=target["critChance"],
+                        crit_damage=target["critDamage"],
+                        target_crit_immune=bool(actor.get("critImmune") or actor.get("classId") == "golem"),
+                    )
                     if not c_res["dodged"]:
                         c_mit = apply_damage_with_mitigation(actor, c_res["damage"])
                         logs.append(f"{target['name']} [패링 반격] -> {actor['name']} {c_mit['hpLost']}!")
@@ -1789,6 +2062,7 @@ def _execute_ai_ally(bot: dict[str, Any], allies: list[dict[str, Any]], enemies:
         attacker_atk_down_pct=_get_atk_down_pct(bot),
         crit_chance=bot["critChance"],
         crit_damage=bot["critDamage"],
+        target_crit_immune=bool(target.get("critImmune") or target.get("classId") == "golem"),
     )
     if not res["dodged"]:
         apply_damage_with_mitigation(target, res["damage"])
@@ -1846,7 +2120,13 @@ def _execute_enemy(enemy: dict[str, Any], allies: list[dict[str, Any]], logs: li
                     _check_hidden_unlocks_on_kill(target, enemy, None, logs, is_pvp=False)
             else:
                 counter_raw = max(1, round(target["physPower"] * (target["reflectPct"] / 100.0)))
-                c_res = resolve_damage(raw_power=counter_raw, target_def=enemy["def"], crit_chance=target["critChance"], crit_damage=target["critDamage"])
+                c_res = resolve_damage(
+                    raw_power=counter_raw,
+                    target_def=enemy["def"],
+                    crit_chance=target["critChance"],
+                    crit_damage=target["critDamage"],
+                    target_crit_immune=bool(enemy.get("critImmune") or enemy.get("classId") == "golem"),
+                )
                 if not c_res["dodged"]:
                     c_mit = apply_damage_with_mitigation(enemy, c_res["damage"])
                     enemy["lastDamagedById"] = target["id"]
@@ -1940,7 +2220,7 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
     # 턴 종료: 도트/재생 + 버프/디버프 1턴 감소 (+ 도트로 보스 처치 시 히든 해금 체크)
     for unit in [*allies, *enemies]:
         was_alive = unit["hp"] > 0
-        _tick_unit_end_of_turn(unit, logs)
+        _tick_unit_end_of_turn(unit, logs, opponents=(enemies if unit in allies else allies))
         if was_alive and unit["hp"] <= 0 and not unit.get("isPlayer"):
             killer_id = unit.get("lastDamagedById")
             killer = next((a for a in allies if a["id"] == killer_id), None)
@@ -2079,19 +2359,26 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
                 if nxt_st > prev_st:
                     logs.append(f"{tp['name']} [끝없는 포식] 포식 스택 +{nxt_st - prev_st} (현재 {nxt_st} · 물공/체력 +{round(nxt_st * 0.1, 1):g}%)")
 
-            # 무투가는 맨손 5마리 처치 시 단련 스택 +1 (최대 200)
+            # 무투가는 맨손 5마리 처치 시 단련 스택 +1 (최대 150)
             if tp["classId"] == "brawler" and combatant and combatant.get("unarmed"):
-                prev_bt = min(200, max(0, int(rec.get("brawlerStacks", 0))))
+                prev_bt = min(150, max(0, int(rec.get("brawlerStacks", 0))))
                 prev_k = max(prev_bt * 5, int(rec.get("brawlerUnarmedKills", 0)))
                 nxt_k = prev_k + kill_cnt
-                nxt_bt = min(200, nxt_k // 5)
+                nxt_bt = min(150, nxt_k // 5)
                 rec["brawlerUnarmedKills"] = nxt_k
                 rec["brawlerStacks"] = nxt_bt
                 combatant["brawlerStacks"] = nxt_bt
                 if nxt_bt > prev_bt:
-                    logs.append(f"{tp['name']} [단련] 단련 스택 +{nxt_bt - prev_bt} (현재 {nxt_bt}/200 · 물공 +{round(nxt_bt * 0.3, 1):g}% / 체력 +{round(nxt_bt * 0.25, 1):g}% / 방어 +{nxt_bt})")
-                elif nxt_bt < 200:
-                    logs.append(f"{tp['name']} [단련] 수련 진행 ({nxt_k % 5}/5 · 현재 {nxt_bt}/200)")
+                    logs.append(f"{tp['name']} [단련] 단련 스택 +{nxt_bt - prev_bt} (현재 {nxt_bt}/150 · 물공 +{round(nxt_bt * 0.2, 1):g}% / 체력 +{round(nxt_bt * 0.15, 1):g}% / 방어 +{round(nxt_bt * 0.5, 1):g})")
+                elif nxt_bt < 150:
+                    logs.append(f"{tp['name']} [단련] 수련 진행 ({nxt_k % 5}/5 · 현재 {nxt_bt}/150)")
+
+            # 정령사: 전투 승리 시 계약된 정령 전원 동반 성장 (EXP + 유대감)
+            if tp["classId"] == "spiritist" and tp.get("spirits"):
+                sp_exp = max(10, round(total_exp * 0.40))
+                sp_notes = grant_spirits_battle_exp(tp, sp_exp, affinity_gain=3)
+                if sp_notes:
+                    logs.append(f"{tp['name']} [정령 성장] " + ", ".join(sp_notes))
 
             # 고행자 파티 승리 시 신성의 대리인 처치 보상으로도 성자 해금
             if (
@@ -2130,6 +2417,14 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
                 elif prev_class != tp["classId"] and tp["classId"] == "mimic":
                     promoted_to = "흉내쟁이"
 
+        # 정령의 호수: 마법사 계열 사냥 승리 후 1% 확률 등장
+        spirit_lake_offer = False
+        if session["mode"] == "solo":
+            owner_p = get_player(session["ownerId"])
+            if owner_p and owner_p.get("classId") == "mage" and random.random() < SPIRIT_LAKE_CHANCE:
+                _spirit_lake_offers[str(session["ownerId"])] = _now()
+                spirit_lake_offer = True
+
         mat_drop_names = [
             f"{get_material_by_id(mid)['name'] if get_material_by_id(mid) else mid} x{qty}"
             for mid, qty in mat_drops.items()
@@ -2145,6 +2440,7 @@ def resolve_combat_round(session: dict[str, Any], action_by_user: dict[str, str]
                 "materialDropNames": mat_drop_names,
                 "levelsGained": owner_levels_gained,
                 "promotedTo": promoted_to,
+                "spiritLakeOffer": spirit_lake_offer,
                 "monsterId": enemies[0].get("monsterId") if enemies else None,
                 "dungeonId": session.get("dungeonId"),
                 "participantCount": len(reward_targets),
@@ -2175,20 +2471,136 @@ def flee_session(session: dict[str, Any]) -> dict[str, Any]:
     return {"status": "fled", "logs": session["logs"]}
 
 
-def _tick_unit_end_of_turn(unit: dict[str, Any], logs: list[str]) -> None:
+def _tick_unit_end_of_turn(
+    unit: dict[str, Any],
+    logs: list[str],
+    opponents: list[dict[str, Any]] | None = None,
+) -> None:
     if _is_status_immune(unit):
         _clear_negative_statuses(unit)
     if unit["hp"] > 0 and unit.get("regenPct", 0.0) > 0 and unit["hp"] < unit["maxHp"]:
         heal = max(1, round(unit["maxHp"] * (unit["regenPct"] / 100.0)))
         unit["hp"] = min(unit["maxHp"], unit["hp"] + heal)
         cid = unit.get("classId")
-        regen_tag = "부동(不動)" if cid == "golem" else ("대양의 패자" if cid == "pirate" else ("신성" if cid == "saint" else "재생 각인"))
+        regen_tag = (
+            "부동(不動)" if cid == "golem"
+            else "대양의 패자" if cid == "pirate"
+            else "신성" if cid == "saint"
+            else "재생 각인"
+        )
         logs.append(f"{unit['name']} [{regen_tag}] 체력 +{heal}")
 
     if unit["hp"] > 0 and int(unit.get("turnStmRegen", 0)) > 0 and unit["stm"] < unit["maxStm"]:
         s_gain = int(unit["turnStmRegen"])
         unit["stm"] = min(unit["maxStm"], unit["stm"] + s_gain)
-        logs.append(f"{unit['name']} [신속 각인] 기력 +{s_gain}")
+        cid = unit.get("classId")
+        stm_tag = "정령 공명" if cid == "spiritist" else "신속 각인"
+        logs.append(f"{unit['name']} [{stm_tag}] 기력 +{s_gain}")
+
+    # 정령사: 계약된 모든 정령의 턴 종료 자동 행동 (화염=화상, 빙하=빙결, 뇌전=마비, 폭풍=출혈, 대지=방어막 확률)
+    if unit["hp"] > 0 and unit.get("classId") == "spiritist" and unit.get("spirits"):
+        living_opp = [o for o in (opponents or []) if o["hp"] > 0]
+        proc_bonus = float(unit.get("statusProcBonus", 0.0))
+        sp_parts = []
+        for sp in unit["spirits"]:
+            el = sp.get("element", "fire")
+            pw = float(sp.get("power", 1.0))
+            em = SPIRIT_ELEMENTS.get(el, SPIRIT_ELEMENTS["fire"])["emoji"]
+            if el == "fire" and living_opp:
+                tgt = random.choice(living_opp)
+                r = resolve_damage(
+                    raw_power=unit["magPower"],
+                    target_def=tgt["def"],
+                    target_dodge_pct=0.0,
+                    target_def_down_pct=_get_def_down_pct(tgt),
+                    target_vuln_pct=tgt["vulnPct"] if tgt.get("buffTurns", 0) > 0 else 0,
+                    ignore_def_pct=float(unit.get("ignoreDefBonusPct", 0.0)),
+                    attacker_atk_down_pct=_get_atk_down_pct(unit, "magical"),
+                    crit_chance=unit["critChance"],
+                    crit_damage=unit["critDamage"],
+                    multiplier=0.22 * pw,
+                    target_crit_immune=bool(tgt.get("critImmune") or tgt.get("classId") == "golem"),
+                )
+                m = apply_damage_with_mitigation(tgt, r["damage"])
+                tgt["lastDamagedById"] = unit["id"]
+                tag = ""
+                if tgt["hp"] > 0 and not _is_status_immune(tgt) and random.random() < min(1.0, 0.22 + proc_bonus):
+                    tgt["burnTurns"] = max(tgt.get("burnTurns", 0), 1)
+                    tag = "(화상)"
+                sp_parts.append(f"{em}{m['hpLost']}{tag}")
+            elif el == "ice" and living_opp:
+                tgt = random.choice(living_opp)
+                r = resolve_damage(
+                    raw_power=unit["magPower"],
+                    target_def=tgt["def"],
+                    target_dodge_pct=0.0,
+                    target_def_down_pct=_get_def_down_pct(tgt),
+                    target_vuln_pct=tgt["vulnPct"] if tgt.get("buffTurns", 0) > 0 else 0,
+                    ignore_def_pct=float(unit.get("ignoreDefBonusPct", 0.0)),
+                    attacker_atk_down_pct=_get_atk_down_pct(unit, "magical"),
+                    crit_chance=unit["critChance"],
+                    crit_damage=unit["critDamage"],
+                    multiplier=0.20 * pw,
+                    target_crit_immune=bool(tgt.get("critImmune") or tgt.get("classId") == "golem"),
+                )
+                m = apply_damage_with_mitigation(tgt, r["damage"])
+                tgt["lastDamagedById"] = unit["id"]
+                tag = ""
+                if tgt["hp"] > 0 and not _is_status_immune(tgt) and random.random() < min(1.0, 0.20 + proc_bonus):
+                    tgt["freezeTurns"] = max(tgt.get("freezeTurns", 0), 1)
+                    tag = "(빙결)"
+                sp_parts.append(f"{em}{m['hpLost']}{tag}")
+            elif el == "lightning" and living_opp:
+                tgt = random.choice(living_opp)
+                r = resolve_damage(
+                    raw_power=unit["magPower"],
+                    target_def=tgt["def"],
+                    target_dodge_pct=0.0,
+                    target_def_down_pct=_get_def_down_pct(tgt),
+                    target_vuln_pct=tgt["vulnPct"] if tgt.get("buffTurns", 0) > 0 else 0,
+                    ignore_def_pct=min(90.0, float(unit.get("ignoreDefBonusPct", 0.0)) + 15.0),
+                    attacker_atk_down_pct=_get_atk_down_pct(unit, "magical"),
+                    crit_chance=unit["critChance"],
+                    crit_damage=unit["critDamage"],
+                    multiplier=0.24 * pw,
+                    target_crit_immune=bool(tgt.get("critImmune") or tgt.get("classId") == "golem"),
+                )
+                m = apply_damage_with_mitigation(tgt, r["damage"])
+                tgt["lastDamagedById"] = unit["id"]
+                tag = ""
+                if tgt["hp"] > 0 and not _is_status_immune(tgt) and random.random() < min(1.0, 0.18 + proc_bonus):
+                    tgt["paralyzeTurns"] = max(tgt.get("paralyzeTurns", 0), 1)
+                    tag = "(마비)"
+                sp_parts.append(f"{em}{m['hpLost']}{tag}")
+            elif el == "storm" and living_opp:
+                tgt = random.choice(living_opp)
+                r = resolve_damage(
+                    raw_power=unit["magPower"],
+                    target_def=tgt["def"],
+                    target_dodge_pct=0.0,
+                    target_def_down_pct=_get_def_down_pct(tgt),
+                    target_vuln_pct=tgt["vulnPct"] if tgt.get("buffTurns", 0) > 0 else 0,
+                    ignore_def_pct=float(unit.get("ignoreDefBonusPct", 0.0)),
+                    attacker_atk_down_pct=_get_atk_down_pct(unit, "magical"),
+                    crit_chance=unit["critChance"],
+                    crit_damage=unit["critDamage"],
+                    multiplier=0.20 * pw,
+                    target_crit_immune=bool(tgt.get("critImmune") or tgt.get("classId") == "golem"),
+                )
+                m = apply_damage_with_mitigation(tgt, r["damage"])
+                tgt["lastDamagedById"] = unit["id"]
+                tag = ""
+                if tgt["hp"] > 0 and not _is_status_immune(tgt) and random.random() < min(1.0, 0.22 + proc_bonus):
+                    tgt["bleedTurns"] = max(tgt.get("bleedTurns", 0), 1)
+                    tag = "(출혈)"
+                sp_parts.append(f"{em}{m['hpLost']}{tag}")
+            elif el == "earth":
+                if random.random() < min(1.0, 0.32 + proc_bonus):
+                    sh = max(1, round(unit["maxHp"] * min(0.12, 0.035 * pw)))
+                    unit["shield"] += sh
+                    sp_parts.append(f"{em}+{sh}보호막")
+        if sp_parts:
+            logs.append(f"{unit['name']} [정령 행동] " + " · ".join(sp_parts))
 
     if unit["hp"] > 0 and (unit.get("poisonTurns", 0) > 0 or unit.get("poisonStacks", 0) > 0):
         stacks = int(unit.get("poisonStacks", 0))
@@ -2411,8 +2823,8 @@ def resolve_pvp_round(session: dict[str, Any]) -> dict[str, Any]:
         opp = f2 if actor is f1 else f1
         _execute_human_action(actor, actions.get(actor["userId"], "attack"), [actor], [opp], logs, opp["id"], is_pvp=True)
 
-    _tick_unit_end_of_turn(f1, logs)
-    _tick_unit_end_of_turn(f2, logs)
+    _tick_unit_end_of_turn(f1, logs, opponents=[f2])
+    _tick_unit_end_of_turn(f2, logs, opponents=[f1])
     session["pendingActions"] = {}
 
     if f1["hp"] <= 0 or f2["hp"] <= 0:
