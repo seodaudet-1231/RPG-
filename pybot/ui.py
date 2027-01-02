@@ -1874,7 +1874,7 @@ def build_spirits_view(
     header = (
         f"태생 계약 한도: **{len(spirits)}/{max_slots}마리** (정령 위력 **x{mult:g}**)\n"
         f"보유 골드: **{gold:,} G** · 계약 비용: **{SPIRIT_CONTRACT_GOLD_COST:,} G**\n"
-        "속성: 🔥화염(화상) · ❄️빙하(빙결) · ⚡뇌전(마비) · 🌪️폭풍(출혈) · 🪨대지(방어막)"
+        "속성: 화염(화상) · 빙하(빙결) · 뇌전(마비) · 폭풍(출혈) · 대지(방어막)"
     )
     if feedback:
         header = f"> {feedback}\n\n{header}"
@@ -1944,7 +1944,7 @@ def build_spirits_view(
             pw = compute_spirit_power(sp, max_slots)
             options.append(
                 discord.SelectOption(
-                    label=f"{el['emoji']} {sp['name']} ({el['name']} · {g_name})"[:100],
+                    label=f"{sp['name']} ({el['name']} · {g_name})"[:100],
                     value=sp["id"],
                     description=f"Lv.{sp.get('level', 1)} · 유대 {sp.get('affinity', 0)} · 위력 x{pw:.2f}"[:100],
                     default=bool(selected and sp.get("id") == selected.get("id")),
@@ -2022,7 +2022,7 @@ def build_spirits_view(
         )
     )
     charges = int(selected.get("skillDesignCharges", 0)) if selected else 0
-    ai_label = f"✨ 스킬 개화 ({charges}회)" if charges > 0 else "✨ 스킬 개화 (계약·성장 시 해금)"
+    ai_label = f"스킬 개화 ({charges}회)" if charges > 0 else "스킬 개화 (계약·성장 시 해금)"
     view.add_item(
         discord.ui.Button(
             custom_id=_cid(uid, "spirit_skill_modal", sid),

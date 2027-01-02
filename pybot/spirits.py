@@ -434,7 +434,7 @@ def format_spirit_badge(spirit: dict[str, Any]) -> str:
     g_name = SPIRIT_GRADES[g]["name"]
     og_name = SPIRIT_GRADES[og]["name"]
     grade_txt = f"{g_name}" if og == g else f"{g_name}(태생 {og_name})"
-    return f"{el['emoji']} **{spirit['name']}** [{el['name']} · {grade_txt}]"
+    return f"**{spirit['name']}** [{el['name']} · {grade_txt}]"
 
 
 def format_spirit_line(spirit: dict[str, Any], max_slots: int) -> str:
@@ -484,8 +484,8 @@ def contract_new_spirit(player: dict[str, Any]) -> tuple[bool, str, dict[str, An
     return (
         True,
         (
-            f"{el_meta['emoji']} **[{g_meta['name']}] {el_meta['name']} 정령**과 계약했습니다! (위력 x{pw:.2f})\n"
-            f"• 기본 스킬: **{sp['skill']['name']}** — 아래 **[✨ 스킬 개화]** 버튼으로 원하는 스킬을 설명해 개화시켜 보세요!"
+            f"**[{g_meta['name']}] {el_meta['name']} 정령**과 계약했습니다! (위력 x{pw:.2f})\n"
+            f"• 기본 스킬: **{sp['skill']['name']}** — 아래 **[스킬 개화]** 버튼으로 원하는 스킬을 설명해 개화시켜 보세요!"
         ),
         sp,
     )
@@ -536,10 +536,9 @@ def train_spirit(player: dict[str, Any], spirit_id: str) -> tuple[bool, str]:
     if milestone_gains > 0:
         sp["skillDesignCharges"] = int(sp.get("skillDesignCharges", 0)) + milestone_gains
     sp["growthCount"] = int(sp.get("growthCount", 0)) + 1
-    el = SPIRIT_ELEMENTS[sp["element"]]["emoji"]
     lv_txt = f" · **Lv.{new_lv} (+{lv_up} UP!)**" if lv_up > 0 else f" · Lv.{new_lv}"
-    ai_txt = f" · ✨ **스킬 개화 기회 +{milestone_gains}!**" if milestone_gains > 0 else ""
-    return True, f"{el} **{sp['name']}** 훈련 완료! (+{exp_gain} EXP · 유대 +5{lv_txt}{ai_txt})"
+    ai_txt = f" · **스킬 개화 기회 +{milestone_gains}!**" if milestone_gains > 0 else ""
+    return True, f"**{sp['name']}** 훈련 완료! (+{exp_gain} EXP · 유대 +5{lv_txt}{ai_txt})"
 
 
 def promote_spirit(player: dict[str, Any], spirit_id: str) -> tuple[bool, str]:
@@ -568,10 +567,9 @@ def promote_spirit(player: dict[str, Any], spirit_id: str) -> tuple[bool, str]:
     nxt_name = SPIRIT_GRADES[sp["grade"]]["name"]
     old_name = SPIRIT_GRADES[cur_g]["name"]
     pw = compute_spirit_power(sp, int(player.get("spiritMaxSlots", 1)))
-    el = SPIRIT_ELEMENTS[sp["element"]]["emoji"]
     return (
         True,
-        f"★ {el} **{sp['name']}** 승급 성공! **{old_name} → {nxt_name}** (성장 보너스 +{sp['promotedSteps'] * 12}% · 위력 x{pw:.2f})\n• ✨ **스킬 개화 기회 +1** 획득!",
+        f"**{sp['name']}** 승급 성공! **{old_name} → {nxt_name}** (성장 보너스 +{sp['promotedSteps'] * 12}% · 위력 x{pw:.2f})\n• **스킬 개화 기회 +1** 획득!",
     )
 
 
@@ -598,9 +596,8 @@ def grant_spirits_battle_exp(player: dict[str, Any], exp_amount: int, affinity_g
             sp["skillDesignCharges"] = int(sp.get("skillDesignCharges", 0)) + milestone_gains
         sp["growthCount"] = int(sp.get("growthCount", 0)) + 1
         if lv_up > 0:
-            el = SPIRIT_ELEMENTS[sp["element"]]["emoji"]
             extra = " [스킬 개화+1]" if milestone_gains > 0 else ""
-            notes.append(f"{el} {sp['name']} Lv.{new_lv} (+{lv_up} UP){extra}")
+            notes.append(f"{sp['name']} Lv.{new_lv} (+{lv_up} UP){extra}")
     return notes
 
 
@@ -765,7 +762,7 @@ def generate_spirit_skill_with_ai(
     sp["skillDesignCharges"] = max(0, charges - 1)
     return (
         True,
-        f"✨ {el_meta['emoji']} **{sp['name']}**의 고유 스킬 **{new_skill['name']}** 생성 완료!\n• {new_skill['description']}\n• 기력 {new_skill['stmCost']} · 쿨 {new_skill['cooldown']}턴",
+        f"**{sp['name']}**의 고유 스킬 **{new_skill['name']}** 개화 완료!\n• {new_skill['description']}\n• 기력 {new_skill['stmCost']} · 쿨 {new_skill['cooldown']}턴",
         new_skill,
     )
 
